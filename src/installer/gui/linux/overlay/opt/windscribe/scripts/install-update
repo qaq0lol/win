@@ -1,0 +1,128 @@
+#!/bin/bash
+
+if [ -z "$1" ]; then
+    exit 1
+fi
+
+platform=$(cat /etc/windscribe/platform 2>/dev/null || true)
+if [ -z "$platform" ]; then
+    # should not be here
+    platform="linux_deb_x64"
+fi
+
+PRIVILEGED_SCRIPT='
+set -eu
+SRC=$1
+PLATFORM=$2
+WS_DISPLAY=$3
+WS_DBUS=$4
+WS_XDG=$5
+WS_XAUTH=$6
+
+# Canonicalize $1 here (as root, where we can definitely traverse /var/lib/windscribe/update)
+# and pin to the helper-staged installer. This blocks a confused-deputy where a caller could pass
+# a symlink or unrelated path and trick us into installing an unrelated package.
+SRC=$(realpath -e -- "$SRC" 2>/dev/null)
+if [ -z "$SRC" ]; then
+    echo "install-update: \"$1\" does not exist or cannot be resolved" >&2
+    exit 1
+fi
+case "$SRC" in
+    /var/lib/windscribe/update/installer.deb|/var/lib/windscribe/update/installer.rpm|/var/lib/windscribe/update/installer.pkg.tar.zst) ;;
+    *)
+        echo "install-update: \"$SRC\" is not a helper-staged installer" >&2
+        exit 1
+        ;;
+esac
+
+case "$PLATFORM" in
+    linux_deb_x64|linux_deb_arm64|linux_rpm_x64|linux_rpm_arm64|linux_rpm_opensuse_x64|linux_zst_x64) ;;
+    *) echo "Unsupported platform $PLATFORM" >&2; exit 1 ;;
+esac
+
+# $SRC is the helper-staged path under /var/lib/windscribe/update/, already root-owned
+# and signature-verified by the helper. No re-staging or hash check here — the helper
+# is the authority. Clean up the staged file on exit so it does not survive the install.
+cleanup() { rm -f -- "$SRC"; }
+trap cleanup EXIT
+
+USER_NAME=$(getent passwd "$PKEXEC_UID" | cut -d: -f1)
+if [ -z "$USER_NAME" ]; then
+    echo "install-update: no passwd entry for PKEXEC_UID=$PKEXEC_UID" >&2
+    exit 1
+fi
+: "${WS_XDG:=/run/user/$PKEXEC_UID}"
+
+# The helper already verified $SRC against the compile-time master fingerprint with gpgv
+# before staging it here, so the native package-manager signature check is redundant. We
+# skip it per-invocation below rather than importing the master key into the system rpmdb /
+# pacman keyring — an import would grant that key permanent system-wide trust that survives
+# uninstall.
+
+trap - EXIT
+(
+    trap cleanup EXIT
+
+    pkill -TERM -x Windscribe 2>/dev/null || true
+    i=0
+    while pgrep -x Windscribe >/dev/null && [ $i -lt 100 ]; do
+        sleep 0.1
+        i=$((i+1))
+    done
+    pkill -KILL -x Windscribe 2>/dev/null || true
+
+    case "$PLATFORM" in
+        linux_deb_x64|linux_deb_arm64)
+            APT_LISTBUGS_FRONTEND=none apt install -y --reinstall "$SRC"
+            ;;
+        linux_rpm_x64|linux_rpm_arm64)
+            if command -v rpm-ostree >/dev/null; then
+                rpm-ostree upgrade --cache-only --uninstall windscribe --install "$SRC"
+                cleanup
+                trap - EXIT
+                systemctl reboot
+                exit 0
+            else
+                dnf upgrade --cacheonly -y --nogpgcheck "$SRC"
+            fi
+            ;;
+        linux_rpm_opensuse_x64)
+            if [ -f /usr/sbin/transactional-update ]; then
+                transactional-update -n run zypper --no-gpg-checks --non-interactive install --force "$SRC"
+                cleanup
+                trap - EXIT
+                reboot
+                exit 0
+            else
+                zypper --non-interactive --no-gpg-checks install --force "$SRC"
+            fi
+            ;;
+        linux_zst_x64)
+            # pacman has no per-invocation skip-check flag. The helper stages no .sig beside the package, so the
+            # default LocalFileSigLevel=Optional installs it unsigned rather than rejecting our un-imported key.
+            pacman -U --noconfirm "$SRC"
+            ;;
+    esac
+
+    # systemd-run --user puts Windscribe in the user logind session so a later in-app pkexec authenticates.
+    runuser -u "$USER_NAME" -- env \
+        DISPLAY="$WS_DISPLAY" \
+        DBUS_SESSION_BUS_ADDRESS="$WS_DBUS" \
+        XDG_RUNTIME_DIR="$WS_XDG" \
+        XAUTHORITY="$WS_XAUTH" \
+        systemd-run --user --collect --quiet \
+            /opt/windscribe/Windscribe
+) </dev/null >/dev/null 2>&1 &
+
+exit 0
+'
+
+pkexec sh -c "$PRIVILEGED_SCRIPT" _ "$1" "$platform" \
+    "${DISPLAY:-}" "${DBUS_SESSION_BUS_ADDRESS:-}" "${XDG_RUNTIME_DIR:-}" "${XAUTHORITY:-}"
+rc=$?
+# pkexec exits 126 when the user dismisses the prompt, and 127 when authorization could not be obtained.
+case $rc in
+    126) exit 3 ;;
+    127) exit 4 ;;
+    *) exit $rc ;;
+esac

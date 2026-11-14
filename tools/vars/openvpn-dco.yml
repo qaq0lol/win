@@ -1,0 +1,9 @@
+# ------------------------------------------------------------------------------
+# Windscribe Build System
+# Copyright (c) 2020-2026, Windscribe Limited. All rights reserved.
+# ------------------------------------------------------------------------------
+variables:
+  VERSION_OVPN_DCO_WIN: '2.8.7'
+  ARTIFACT_OVPN_DCO_WIN: 'ovpn-dco-win.zip'
+  CHECKSUM_OVPN_DCO_WIN_AMD64: '6ee142c11b5e98a2411751b6327dde811ffdd468d34727ce513e7321f8e96495'
+  CHECKSUM_OVPN_DCO_WIN_ARM64: '3f7027e1d5696d4a033b43aa45ac473491ce928f7ca8ca0c5fafd32a81da7bbc'

@@ -1,0 +1,39 @@
+{
+    "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg-configuration.schema.json",
+    "default-registry": {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "baseline": "0699a19d0c6386247ce50d4dedbb8217d484d536"
+    },
+    "registries": [
+      {
+        "kind": "git",
+        "repository": "https://github.com/Windscribe/ws-vcpkg-registry",
+        "baseline": "dccef93be8c0fe34b513317176d749ab70cc2718",
+        "packages": [
+          "amneziawg",
+          "boost-context",
+          "boost-process",
+          "c-ares",
+          "ctrld",
+          "curl",
+          "lz4",
+          "lzo",
+          "miniaudio",
+          "openvpn",
+          "openssl",
+          "qtbase",
+          "qtimageformats",
+          "qtsvg",
+          "qttools",
+          "qtwayland",
+          "scapix",
+          "scapix-bin",
+          "skyr-url",
+          "spdlog",
+          "tap-windows6-driver",
+          "wireguard-windows"
+        ]
+      }
+    ]
+}

@@ -1,0 +1,35 @@
+#pragma once
+
+#include <QStringList>
+
+class ParseOvpnConfigLine
+{
+public:
+
+    enum OvpnCmd {
+        OVPN_CMD_UNKNOWN,
+        OVPN_CMD_REMOTE_IP,
+        OVPN_CMD_PROTO,
+        OVPN_CMD_PORT,
+        OVPN_CMD_CIPHER,
+        OVPN_CMD_IGNORE_REDIRECT_GATEWAY,
+        OVPN_CMD_BLOCK_OUTSIDE_DNS
+    };
+
+    struct OpenVpnLine
+    {
+        OvpnCmd type;
+        QString host;   // extracted hostname/ip from "remote" cmd
+
+        uint port;          // 0 if not set
+        QString protocol;   // empty if not set
+
+        OpenVpnLine() : type(OVPN_CMD_UNKNOWN), port(0) {}
+
+    };
+
+    static OpenVpnLine processLine(const QString &line);
+
+private:
+    static QStringList splitLine(const QString &line);
+};

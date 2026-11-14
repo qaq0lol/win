@@ -1,0 +1,80 @@
+name: Build Windscribe Windows
+
+on:
+  push:
+    branches: [ v2.25.8, master, main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tools/requirements.txt
+
+      - name: Cache vcpkg dependencies
+        uses: actions/cache@v4
+        id: vcpkg-cache
+        with:
+          path: C:\vcpkg
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('tools/vcpkg/**', 'CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-
+
+      - name: Setup vcpkg and ws-vcpkg-registry
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone https://github.com/Windscribe/ws-vcpkg-registry.git
+          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat C:\vcpkg --configure-git
+
+      - name: Install Windows Driver Dependencies (Wintun, WSTunnel, OpenVPN DCO)
+        shell: pwsh
+        run: |
+          python tools/deps/install_openvpn_dco.py
+          python tools/deps/install_wintun.py
+          python tools/deps/install_wstunnel.py
+
+      - name: Build Windscribe App
+        shell: pwsh
+        env:
+          VCPKG_ROOT: C:\vcpkg
+        run: |
+          if (Get-Alias curl -ErrorAction SilentlyContinue) {
+            Remove-Item alias:curl
+          }
+          python tools/build_all.py --dev-mode
+
+      - name: Prepare Artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts"
+          if (Test-Path "build-exe") {
+            Copy-Item -Path "build-exe\*" -Destination "artifacts\" -Recurse -Force
+          }
+          Get-ChildItem -Path "build" -Recurse -Filter "Windscribe.exe" | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "artifacts\" -Force
+          }
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windscribe-Windows-v2.25.8-ActivePing
+          path: artifacts/
+          retention-days: 7

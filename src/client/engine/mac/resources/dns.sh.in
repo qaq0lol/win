@@ -1,0 +1,201 @@
+#!/bin/bash
+
+# OpenVPN runs this as root with no PATH, so set one that never searches user-writable directories such as /usr/local/bin.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+# Arbitrary UUID
+SERVICE_UUID="019566B0-ECE7-707F-9A54-EED796210EB0"
+
+if [ "$1" = "-up" ] ; then
+    DOMAIN_NAME="@WS_PRODUCT_NAME_LOWER@-client"
+    FOREIGN_OPTIONS=`env | grep -E '^foreign_option_' | sort | sed -e 's/foreign_option_.*=//'`
+
+    while read -r option
+    do
+        case ${option} in
+            *DOMAIN-SEARCH*|*DOMAIN-ROUTE*)
+                # Search/routing domains are not the primary DomainName; don't let them clobber DOMAIN.
+                ;;
+            *DOMAIN*)
+                # Server-pushed values skip the helper whitelist. Drop the option unless the value is
+                # bare (prefix matched) and metacharacter-free, so no residue can break out of the
+                # quoted scutil line below.
+                value=${option#dhcp-option * }
+                [ "$value" = "$option" ] && continue
+                [ -n "$value" ] || continue
+                [ "$value" = "$(printf '%s' "$value" | tr -cd 'A-Za-z0-9._-')" ] || continue
+                DOMAIN_NAME=$value
+                ;;
+            *DNSSEC*)
+                # Carries no address; keep it out of the DNS arm below.
+                ;;
+            *DNS*)
+                # Accumulate each pushed address into a space-separated list (dual-stack WG passes one
+                # `dhcp-option DNS …` line per address; ServerAddresses is an array). Same
+                # drop-on-anomaly handling as DOMAIN.
+                value=${option#dhcp-option * }
+                [ "$value" = "$option" ] && continue
+                [ -n "$value" ] || continue
+                [ "$value" = "$(printf '%s' "$value" | tr -cd '0-9A-Fa-f.:')" ] || continue
+                VPN_DNS="${VPN_DNS:+${VPN_DNS} }${value}"
+                ;;
+        esac
+    done <<< "${FOREIGN_OPTIONS}"
+
+    echo "DOMAIN: $DOMAIN_NAME"
+    echo "VPN DNS: $VPN_DNS"
+
+    # An all-invalid DNS push leaves VPN_DNS empty; omit the ServerAddresses line entirely (a
+    # whitespace-only scutil line is a no-op) rather than write an empty array.
+    if [ -n "$VPN_DNS" ]; then
+        VPN_DNS_LINE="d.add ServerAddresses * ${VPN_DNS}"
+    else
+        VPN_DNS_LINE=""
+    fi
+
+    # Save the current global settings
+    echo "Saving current global network settings"
+    scutil <<_EOF
+        d.init
+        get State:/Network/Global/IPv4
+        set State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv4
+
+        d.init
+        get State:/Network/Global/IPv6
+        set State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv6
+
+        d.init
+        get State:/Network/Global/DNS
+        set State:/Network/@WS_APP_IDENTIFIER@/Original/Global/DNS
+_EOF
+
+    # Create a new network service with the VPN DNS
+    VPN_IF="$dev"
+    VPN_IF_INDEX=`ifconfig -v ${VPN_IF} 2>/dev/null | grep -w index | awk '{print $6}'`
+    VPN_ROUTER=`ifconfig -v ${VPN_IF} 2>/dev/null | grep -w inet | awk '{print $2}'`
+    if [[ "${VPN_ROUTER}" == "" ]]; then
+        VPN_ROUTER=${ifconfig_local}
+    fi
+
+    # First non-link-local IPv6 address on the tunnel iface. Empty when WireGuard didn't push
+    # a v6 client address (and for OpenVPN/Stunnel/Wstunnel/IKEv2 paths, which never set a v6
+    # address on the tunnel). The IPv6 scutil writes below are gated on this — when empty, the
+    # host's existing State:/Network/Global/IPv6 stays untouched and v6 leaks are blocked by
+    # the conditional firewall in firewallcontroller_mac.cpp.
+    VPN_ROUTER_V6=`ifconfig -v ${VPN_IF} 2>/dev/null | awk '/inet6 / && $2 !~ /^fe80/ {print $2; exit}'`
+
+    echo "Creating new network service with UUID: ${SERVICE_UUID}"
+    scutil <<_EOF
+        d.init
+        ${VPN_DNS_LINE}
+        d.add DomainName "${DOMAIN_NAME}"
+        d.add ConfirmedServiceID "${SERVICE_UUID}"
+        d.add InterfaceName "${VPN_IF}"
+        set State:/Network/Service/${SERVICE_UUID}/DNS
+
+        # Set the PrimaryRank to First for this service
+        d.init
+        d.add PrimaryRank "First"
+        set State:/Network/Service/${SERVICE_UUID}
+
+        d.init
+        d.add Addresses * ${VPN_ROUTER}
+        d.add InterfaceName "${VPN_IF}"
+        d.add Router "${VPN_ROUTER}"
+        set State:/Network/Service/${SERVICE_UUID}/IPv4
+
+        d.init
+        ${VPN_DNS_LINE}
+        d.add DomainName "${DOMAIN_NAME}"
+        d.add "__CONFIGURATION_ID__" "Default: 0"
+        d.add "__FLAGS__" 2
+        d.add "__IF_INDEX__" ${VPN_IF_INDEX}
+        d.add "__ORDER__" 0
+        set State:/Network/Global/DNS
+
+        d.init
+        d.add PrimaryService ${SERVICE_UUID}
+        d.add PrimaryInterface ${VPN_IF}
+        d.add Router ${VPN_ROUTER}
+        set State:/Network/Global/IPv4
+_EOF
+
+    if [[ "${VPN_ROUTER_V6}" != "" ]]; then
+        echo "VPN ROUTER V6: $VPN_ROUTER_V6"
+        scutil <<_EOF
+            d.init
+            d.add Addresses * ${VPN_ROUTER_V6}
+            d.add InterfaceName "${VPN_IF}"
+            d.add Router "${VPN_ROUTER_V6}"
+            set State:/Network/Service/${SERVICE_UUID}/IPv6
+
+            d.init
+            d.add PrimaryService ${SERVICE_UUID}
+            d.add PrimaryInterface ${VPN_IF}
+            d.add Router ${VPN_ROUTER_V6}
+            set State:/Network/Global/IPv6
+_EOF
+    fi
+
+elif [ "$1" = "-down" ] ; then
+    echo "Restoring original global network settings"
+
+    # Check if we have saved settings. PrimaryService is the canonical "this dict was populated"
+    # marker for both IPv4 and IPv6 — if the host had no v6 default route at -up time, the saved
+    # v6 entry is empty and we skip restoring it.
+    SAVED_IPV4=`echo "show State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv4" | scutil | grep PrimaryService`
+    SAVED_IPV6=`echo "show State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv6" | scutil | grep PrimaryService`
+    SAVED_DNS=`echo "show State:/Network/@WS_APP_IDENTIFIER@/Original/Global/DNS" | scutil | grep ServerAddresses`
+
+    if [[ "${SAVED_IPV4}" == "" ]]; then
+        echo "Error: Cannot find original Global IPv4 configuration"
+    else
+        echo "Found original Global IPv4 configuration"
+
+        # Restore original global settings
+        scutil <<_EOF
+            d.init
+            get State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv4
+            set State:/Network/Global/IPv4
+_EOF
+    fi
+
+    if [[ "${SAVED_IPV6}" == "" ]]; then
+        echo "No original Global IPv6 configuration to restore"
+    else
+        echo "Found original Global IPv6 configuration"
+
+        scutil <<_EOF
+            d.init
+            get State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv6
+            set State:/Network/Global/IPv6
+_EOF
+    fi
+
+    if [[ "${SAVED_DNS}" == "" ]]; then
+        echo "Error: Cannot find original Global DNS configuration"
+    else
+        echo "Found original Global DNS configuration"
+
+        # Restore original global DNS settings
+        scutil <<_EOF
+            d.init
+            get State:/Network/@WS_APP_IDENTIFIER@/Original/Global/DNS
+            set State:/Network/Global/DNS
+_EOF
+    fi
+
+    # Defensive remove for v6: when no v6 address was set on the tunnel during -up,
+    # State:/Network/Service/${SERVICE_UUID}/IPv6 won't exist and `remove` is a harmless no-op.
+    scutil <<_EOF
+        remove State:/Network/Service/${SERVICE_UUID}
+        remove State:/Network/Service/${SERVICE_UUID}/DNS
+        remove State:/Network/Service/${SERVICE_UUID}/IPv4
+        remove State:/Network/Service/${SERVICE_UUID}/IPv6
+        remove State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv4
+        remove State:/Network/@WS_APP_IDENTIFIER@/Original/Global/IPv6
+        remove State:/Network/@WS_APP_IDENTIFIER@/Original/Global/DNS
+_EOF
+
+fi
