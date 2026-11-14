@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         id: vcpkg-cache
         with:
-          path: C:\vcpkg
+          path: D:\ws_vcpkg
           key: ${{ runner.os }}-vcpkg-${{ hashFiles('tools/vcpkg/**', 'CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-vcpkg-
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           git clone https://github.com/Windscribe/ws-vcpkg-registry.git
-          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat C:\vcpkg --configure-git
+          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat D:\ws_vcpkg
 
       - name: Install Windows Driver Dependencies (Wintun, WSTunnel, OpenVPN DCO)
         shell: pwsh
@@ -54,7 +54,7 @@ jobs:
       - name: Build Windscribe App
         shell: pwsh
         env:
-          VCPKG_ROOT: C:\vcpkg
+          VCPKG_ROOT: D:\ws_vcpkg
         run: |
           if (Get-Alias curl -ErrorAction SilentlyContinue) {
             Remove-Item alias:curl
