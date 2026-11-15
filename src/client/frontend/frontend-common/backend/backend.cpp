@@ -1191,7 +1191,7 @@ void Backend::clearWifiHistory()
 
 void Backend::rePingLocations()
 {
-    if (connectStateHelper_.state() != CONNECT_STATE_DISCONNECTED) {
+    if (!connectStateHelper_.isDisconnected()) {
         qCDebug(LOG_PING) << "Backend::rePingLocations: ignored because not disconnected";
         return;
     }
@@ -1204,7 +1204,7 @@ void Backend::rePingLocations()
 
 void Backend::rePingLocation(const LocationID &locationId)
 {
-    if (connectStateHelper_.state() != CONNECT_STATE_DISCONNECTED) {
+    if (!connectStateHelper_.isDisconnected()) {
         qCDebug(LOG_PING) << "Backend::rePingLocation: ignored because not disconnected";
         return;
     }
