@@ -204,10 +204,17 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
         errorIcon->draw(xOffset, top_offs + (option.rect.height() - errorIcon->height()) / 2  - 1*G_SCALE, painter);
         xOffset -= LOCATION_ITEM_MARGIN*G_SCALE;
     } else {
+        bool isHoveringPing = (option.hoverClickableId() == (int)ClickableRect::kPingLatency);
+        bool isSunkenPing = isHoveringPing && (option.state & QStyle::State_Sunken);
+        double pingOpacity = OPACITY_SEVENTY;
+        if (qFuzzyCompare(option.selectedOpacity(), 1.0)) {
+            pingOpacity = isHoveringPing ? OPACITY_FULL : OPACITY_SEVENTY;
+        }
+
         // Draw ping icon
         PingTime pingTime = index.data(kPingTime).toInt();
         QSharedPointer<IndependentPixmap> pingIcon = ImageResourcesSvg::instance().getIndependentPixmap(pingIconNameString(pingTime.toConnectionSpeed()));
-        painter->setOpacity(OPACITY_FULL);
+        painter->setOpacity(pingOpacity);
         xOffset -= 16*G_SCALE;
         pingIcon->draw(xOffset + (16*G_SCALE - pingIcon->width())/2, top_offs + 6*G_SCALE, painter);
 
@@ -223,10 +230,19 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
                                   CommonGraphics::textHeight(font) + 2*G_SCALE),
                             3*G_SCALE, 3*G_SCALE);
         painter->setPen(Qt::NoPen);
-        painter->fillPath(path, QColor(255, 255, 255, 26));
+        QColor badgeColor;
+        if (isSunkenPing) {
+            badgeColor = QColor(255, 255, 255, 77);
+        } else if (isHoveringPing) {
+            badgeColor = QColor(255, 255, 255, 51);
+        } else {
+            badgeColor = QColor(255, 255, 255, 26);
+        }
+        painter->fillPath(path, badgeColor);
         painter->setPen(Qt::SolidLine);
 
         // draw latency text
+        painter->setOpacity(pingOpacity);
         painter->setBrush(Qt::white);
         painter->setPen(Qt::white);
         painter->setFont(font);
@@ -404,9 +420,13 @@ int CityItemDelegate::isInTooltipArea(const ItemStyleOption &option, const QMode
         }
     }
 
-    if (!index.data(kIsShowAsPremium).toBool() && !index.data(kIsDisabled).toBool()) {
-        if (pingRect(option.rect).contains(point)) {
-            return (int)TooltipRect::kPingTime;
+    bool showAsPremium = index.data(kIsShowAsPremium).toBool();
+    bool disabled = showAsPremium ? false : index.data(kIsDisabled).toBool();
+    if (!showAsPremium && !disabled) {
+        if (!(lid.isCustomConfigsLocation() && !index.data(kIsCustomConfigCorrect).toBool())) {
+            if (pingRect(option.rect).contains(point)) {
+                return (int)TooltipRect::kPingTime;
+            }
         }
     }
 

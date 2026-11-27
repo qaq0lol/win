@@ -64,7 +64,7 @@ void PingManager::rePingAll()
 
     pingStorage_.setCurrentIterationData(curDateTime.toMSecsSinceEpoch(), curNetworkInterface.networkOrSsid);
     for (auto it = ips_.begin(); it != ips_.end(); ++it) {
-        it.value().resetState();
+        it.value().resetState(true);
         it.value().existThisIp = true;
     }
 
@@ -90,22 +90,27 @@ void PingManager::rePingIp(const QString &ip)
     }
 
     PingIpState &pni = it.value();
-    pni.resetState();
-    pni.existThisIp = true;
-
-    if (!pni.nowPinging) {
-        wsnet::PingType pingType = pni.ipInfo.pingType;
-        if (isUseIcmpPings_) {
-            pingType = wsnet::PingType::kIcmp;
-        }
-        pni.nowPinging = true;
-        WSNet::instance()->pingManager()->ping(pni.ipInfo.ip.toStdString(), pni.ipInfo.hostname.toStdString(), pingType,
-            [this](const std::string &ip, bool isSuccess, std::int32_t timeMs, bool isFromDisconnectedVpnState) {
-                QMetaObject::invokeMethod(this, [this, ip, isSuccess, timeMs, isFromDisconnectedVpnState] {
-                    onPingFinished(ip, isSuccess, timeMs, isFromDisconnectedVpnState);
-                });
-            });
+    if (pni.nowPinging) {
+        addLog("PingManager::rePingIp", "Ping already in progress for IP: " + ip);
+        pni.isManualPing = true;
+        return;
     }
+
+    pni.resetState(false);
+    pni.existThisIp = true;
+    pni.isManualPing = true;
+    pni.nowPinging = true;
+
+    wsnet::PingType pingType = pni.ipInfo.pingType;
+    if (isUseIcmpPings_) {
+        pingType = wsnet::PingType::kIcmp;
+    }
+    WSNet::instance()->pingManager()->ping(pni.ipInfo.ip.toStdString(), pni.ipInfo.hostname.toStdString(), pingType,
+        [this](const std::string &ip, bool isSuccess, std::int32_t timeMs, bool isFromDisconnectedVpnState) {
+            QMetaObject::invokeMethod(this, [this, ip, isSuccess, timeMs, isFromDisconnectedVpnState] {
+                onPingFinished(ip, isSuccess, timeMs, isFromDisconnectedVpnState);
+            });
+        });
 }
 
 bool PingManager::isAllNodesHaveCurIteration() const
@@ -152,7 +157,8 @@ void PingManager::onPingTimer()
     if (pingStorage_.currentIterationTime() == 0 || curDateTime > nextDateTime || curNetworkInterface.networkOrSsid != pingStorage_.currentIterationNetworkOrSsid()) {
         pingStorage_.setCurrentIterationData(curDateTime.toMSecsSinceEpoch(), curNetworkInterface.networkOrSsid);
         for (auto it = ips_.begin(); it != ips_.end(); ++it) {
-            it.value().resetState();
+            it.value().resetState(true);
+            it.value().existThisIp = true;
         }
         if (curDateTime > nextDateTime)
             addLog("PingManager::onPingTimer", "Re-ping all nodes by time");
@@ -210,6 +216,9 @@ void PingManager::onPingFinished(const std::string &ip, bool isSuccess, int32_t 
     // Note: we only issue ping requests in the disconnected state.  However, it is possible we transitioned to the
     // connecting/connected state between the time the ping request was issued to PingHost and when it was executed.
     PingIpState &p = itNode.value();
+    bool wasManual = p.isManualPing;
+    p.isManualPing = false;
+
     if (isSuccess) {
         p.nextTimeForFailedPing = 0;
         p.latestPingFailed = false;
@@ -228,12 +237,12 @@ void PingManager::onPingFinished(const std::string &ip, bool isSuccess, int32_t 
         }
     }
     else {
-        p.latestPingFailed = true;
         p.failedPingsInRow++;
 
-        if (p.failedPingsInRow >= MAX_FAILED_PING_IN_ROW) {
+        if (wasManual || p.failedPingsInRow >= MAX_FAILED_PING_IN_ROW) {
+            p.latestPingFailed = !wasManual;
             p.failedPingsInRow = 0;
-            p.nextTimeForFailedPing = QDateTime::currentMSecsSinceEpoch() + 1000 * 60;
+            p.nextTimeForFailedPing = wasManual ? 0 : (QDateTime::currentMSecsSinceEpoch() + 1000 * 60);
             p.curDelayForFailedPing = MIN_DELAY_FOR_FAILED_IN_ROW_PINGS;
 
             p.iterationTime = pingStorage_.currentIterationTime();
@@ -243,6 +252,7 @@ void PingManager::onPingFinished(const std::string &ip, bool isSuccess, int32_t 
             addLog("PingManager::onPingFinished", QString::fromLatin1("ping failed: %1 (%2 - %3)").arg(p.ipInfo.ip, p.ipInfo.city, p.ipInfo.nick));
         }
         else {
+            p.latestPingFailed = true;
             p.curDelayForFailedPing = exponentialBackoff_GetNextDelay(p.curDelayForFailedPing);
             p.nextTimeForFailedPing = QDateTime::currentMSecsSinceEpoch() + 1000 * p.curDelayForFailedPing;
         }

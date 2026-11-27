@@ -60,13 +60,14 @@ private:
     struct PingIpState
     {
         PingIpInfo ipInfo;
-        qint64 iterationTime;
-        bool latestPingFailed;
-        bool nowPinging;
-        int failedPingsInRow;
-        qint64 nextTimeForFailedPing;
+        qint64 iterationTime = 0;
+        bool latestPingFailed = false;
+        bool nowPinging = false;
+        int failedPingsInRow = 0;
+        qint64 nextTimeForFailedPing = 0;
         int curDelayForFailedPing = MIN_DELAY_FOR_FAILED_IN_ROW_PINGS;
-        bool existThisIp;
+        bool existThisIp = false;
+        bool isManualPing = false;
 
         PingIpState()
         {
@@ -81,15 +82,18 @@ private:
             latestPingFailed = isLatestPingFailed;
         }
 
-        void resetState()
+        void resetState(bool preserveNowPinging = false)
         {
             iterationTime = 0;
             latestPingFailed = false;
-            nowPinging = false;
+            if (!preserveNowPinging) {
+                nowPinging = false;
+            }
             failedPingsInRow = 0;
             nextTimeForFailedPing = 0;
             curDelayForFailedPing = MIN_DELAY_FOR_FAILED_IN_ROW_PINGS;
             existThisIp = false;
+            isManualPing = false;
         }
     };
 

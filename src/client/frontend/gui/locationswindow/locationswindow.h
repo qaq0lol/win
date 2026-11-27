@@ -33,6 +33,7 @@ public slots:
     void onSearchFilterChanged(const QString &filter);
     void onLocationsKeyPressed(QKeyEvent *event);
     void onAppSkinChanged(APP_SKIN s);
+    void setConnectState(CONNECT_STATE state);
 
 signals:
     void heightChanged();

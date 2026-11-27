@@ -13,6 +13,7 @@
 #include "configfooterinfo.h"
 #include "locations/locationsmodel_manager.h"
 #include "staticipdeviceinfo.h"
+#include "types/enums.h"
 #include "upgradebanner.h"
 #include "widgetswitcher.h"
 
@@ -41,6 +42,7 @@ public:
 public slots:
     void setCustomConfigsPath(QString path);
     void setShowLocationLoad(bool showLocationLoad);
+    void setConnectState(CONNECT_STATE state);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -72,6 +74,9 @@ private slots:
     void onLocationSelected(const LocationID &lid);
     void onClickedOnPremiumStarCity();
     void onLanguageChanged();
+    void onRefreshPingHoverEnter();
+    void onRefreshPingHoverLeave();
+    void onRefreshPingClicked();
 
 private:
     Preferences *preferences_;
@@ -108,11 +113,14 @@ private:
     bool isRibbonVisible_;
     bool showAllTabs_;
     bool isUnlimitedData_;
+    bool isDisconnected_;
 
     QColor tabBackgroundColor_;
 
     void updateCustomConfigsEmptyListVisibility();
     void updateRibbonVisibility();
+    void updateRefreshPingButtonState();
+    void updateRefreshPingButtonGeometry();
 
     WidgetSwitcher *getCurrentWidget() const;
 };

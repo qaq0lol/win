@@ -184,6 +184,7 @@ MainWindow::MainWindow() :
     });
     locationsWindow_->setShowLocationLoad(backend_->getPreferences()->isShowLocationLoad());
     connect(backend_->getPreferences(), &Preferences::showLocationLoadChanged, locationsWindow_, &LocationsWindow::setShowLocationLoad);
+    locationsWindow_->setConnectState(backend_->currentConnectState());
 
     connect(backend_->getPreferences(), &Preferences::isAutoConnectChanged, this, &MainWindow::onAutoConnectUpdated);
     connect(backend_->getPreferences(), &Preferences::customConfigNeedsUpdate, this, &MainWindow::onPreferencesCustomConfigPathNeedsUpdate);
@@ -2125,6 +2126,7 @@ void MainWindow::onBackendConnectStateChanged(const types::ConnectState &connect
 {
     splitTunnelFailurePolicy_.onConnectionStateChanged(connectState.connectState);
     mainWindowController_->getConnectWindow()->updateConnectState(connectState);
+    locationsWindow_->setConnectState(connectState.connectState);
 
     if (connectState.location.isValid()) {
         // if connecting/connected location not equal current selected location, then change current selected location and update in GUI

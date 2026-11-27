@@ -258,6 +258,11 @@ void LocationsWindow::onAppSkinChanged(APP_SKIN s)
     emit heightChanged();
 }
 
+void LocationsWindow::setConnectState(CONNECT_STATE state)
+{
+    locationsTab_->setConnectState(state);
+}
+
 void LocationsWindow::onResizeIconOpacityChanged(const QVariant &value)
 {
     resizeIconOpacity_ = value.toDouble();

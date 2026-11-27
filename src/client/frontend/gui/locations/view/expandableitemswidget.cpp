@@ -298,6 +298,9 @@ void ExpandableItemsWidget::paintEvent(QPaintEvent *event)
             }
 
             ItemStyleOption opt(this, fullItemRect, item.modelIndex == selectedInd_ ? 1.0 : 0.0, expandedProgress, isShowLocationLoad_, isShowCountryFlagForCity_, hoverClickableId);
+            if (bMousePressed_ && item.modelIndex == mousePressedItem_) {
+                opt.state |= QStyle::State_Sunken;
+            }
             delegate->paint(&painter, opt, item.modelIndex, itemsCacheData_[item.modelIndex].get());
         }
     }
@@ -305,8 +308,11 @@ void ExpandableItemsWidget::paintEvent(QPaintEvent *event)
 
 void ExpandableItemsWidget::mouseMoveEvent(QMouseEvent *event)
 {
-    if (bMousePressed_)
+    if (bMousePressed_) {
+        update();
+        QWidget::mouseMoveEvent(event);
         return;
+    }
     updateSelectedItemByCursorPos();
     QWidget::mouseMoveEvent(event);
 }
@@ -326,6 +332,7 @@ void ExpandableItemsWidget::mousePressEvent(QMouseEvent *event)
             }
             else {
                 bMousePressed_ = true;
+                update();
             }
         }
     }
@@ -363,16 +370,20 @@ void ExpandableItemsWidget::mouseReleaseEvent(QMouseEvent *event)
                         LocationID lid = qvariant_cast<LocationID>(mousePressedItem_.data(gui_locations::kLocationId));
                         emit rePingLocationClicked(lid);
                     }
-                } else if (clickableId == -1 && !delegateForItem(mousePressedItem_)->isForbiddenCursor(mousePressedItem_)) {
-                    emit selected(qvariant_cast<LocationID>(mousePressedItem_.data(gui_locations::kLocationId)));
-                }
-                else if (clickableId == -1 && mousePressedItem_.data(kIsShowAsPremium).toBool()) {
-                    emit clickedOnPremiumStarCity();
+                } else if (mousePressedClickableId_ == -1 && clickableId == -1) {
+                    if (!delegateForItem(mousePressedItem_)->isForbiddenCursor(mousePressedItem_)) {
+                        emit selected(qvariant_cast<LocationID>(mousePressedItem_.data(gui_locations::kLocationId)));
+                    }
+                    else if (mousePressedItem_.data(kIsShowAsPremium).toBool()) {
+                        emit clickedOnPremiumStarCity();
+                    }
                 }
             }
         }
         bMousePressed_ = false;
+        mousePressedClickableId_ = -1;
         mouseMoveEvent(event);  // detect selected item
+        update();
     }
 
     QWidget::mouseReleaseEvent(event);

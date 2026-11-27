@@ -103,6 +103,19 @@ void CustomConfigLocationsModel::clear()
 
 void CustomConfigLocationsModel::rePingAll()
 {
+    for (CustomConfigWithPingInfo &config : pingInfos_) {
+        for (RemoteItem &ri : config.remotes) {
+            if (ri.isHostname && (!ri.isResolved || ri.ips.isEmpty())) {
+                ri.isResolved = false;
+                auto callback = [this](std::uint64_t requestId, const std::string &hostname, std::shared_ptr<wsnet::WSNetDnsRequestResult> result) {
+                    QMetaObject::invokeMethod(this, [this, hostname, result] {
+                        onDnsRequestFinished(QString::fromStdString(hostname), result);
+                    });
+                };
+                WSNet::instance()->dnsResolver()->lookup(ri.ipOrHostname.ip.toStdString(), 0, wsnet::IpFamily::kBoth, callback);
+            }
+        }
+    }
     pingManager_.rePingAll();
 }
 
@@ -111,15 +124,24 @@ void CustomConfigLocationsModel::rePingLocation(const LocationID &locationId)
     if (!locationId.isCustomConfigsLocation()) {
         return;
     }
-    for (const CustomConfigWithPingInfo &config : pingInfos_) {
+    for (CustomConfigWithPingInfo &config : pingInfos_) {
         if (LocationID::createCustomConfigLocationId(config.customConfig->filename()) == locationId) {
-            for (const RemoteItem &ri : config.remotes) {
+            for (RemoteItem &ri : config.remotes) {
                 if (!ri.isHostname) {
                     pingManager_.rePingIp(ri.ipOrHostname.ip);
-                } else {
+                } else if (ri.isResolved && !ri.ips.isEmpty()) {
                     for (const IpItem &ipItem : ri.ips) {
                         pingManager_.rePingIp(ipItem.ip);
                     }
+                } else {
+                    // Hostname is not yet resolved or previous resolution had no IPs: re-trigger DNS lookup
+                    ri.isResolved = false;
+                    auto callback = [this](std::uint64_t requestId, const std::string &hostname, std::shared_ptr<wsnet::WSNetDnsRequestResult> result) {
+                        QMetaObject::invokeMethod(this, [this, hostname, result] {
+                            onDnsRequestFinished(QString::fromStdString(hostname), result);
+                        });
+                    };
+                    WSNet::instance()->dnsResolver()->lookup(ri.ipOrHostname.ip.toStdString(), 0, wsnet::IpFamily::kBoth, callback);
                 }
             }
             break;
@@ -181,6 +203,7 @@ void CustomConfigLocationsModel::onDnsRequestFinished(const QString &hostname, s
                           << ipv6Strings.join("; ");
     }
 
+    bool anyResolved = false;
     for (auto it = pingInfos_.begin(); it != pingInfos_.end(); ++it)
     {
         for (auto remoteIt = it->remotes.begin(); remoteIt != it->remotes.end(); ++remoteIt)
@@ -196,13 +219,14 @@ void CustomConfigLocationsModel::onDnsRequestFinished(const QString &hostname, s
                     ipItem.ip = ip;
                     ipItem.pingTime = pingManager_.getPing(ipItem.ip);
                     remoteIt->ips << ipItem;
-
-                    emit locationPingTimeChanged(LocationID::createCustomConfigLocationId(it->customConfig->filename()), it->getPing());
+                    anyResolved = true;
                 }
+
+                emit locationPingTimeChanged(LocationID::createCustomConfigLocationId(it->customConfig->filename()), it->getPing());
             }
         }
     }
-    if (isAllResolved())
+    if (isAllResolved() || anyResolved)
     {
         startPingAndWhitelistIps();
     }

@@ -94,7 +94,21 @@ QString ApiLocationsModel::getPingIpByLocationId(const LocationID &locationId) c
 {
     LocationID modifiedLocationId = locationId;
     if (locationId.isBestLocation()) {
-        modifiedLocationId = locationId.bestLocationToApiLocation();
+        if (!locationId.city().isEmpty()) {
+            modifiedLocationId = locationId.bestLocationToApiLocation();
+        } else if (bestLocation_.isValid()) {
+            modifiedLocationId = bestLocation_.getId();
+        } else {
+            // Fallback to first non-disabled city if bestLocation_ is not yet detected
+            for (const api_responses::Location &l : locations_) {
+                for (int i = 0; i < l.groupsCount(); ++i) {
+                    const api_responses::Group group = l.getGroup(i);
+                    if (!group.isDisabled() && !group.getPingIp().isEmpty()) {
+                        return group.getPingIp();
+                    }
+                }
+            }
+        }
     }
 
     if (modifiedLocationId.isStaticIpsLocation()) {
@@ -152,7 +166,11 @@ QSharedPointer<BaseLocationInfo> ApiLocationsModel::getMutableLocationInfoById(c
     }
     else if (locationId.isBestLocation())
     {
-        modifiedLocationId = locationId.bestLocationToApiLocation();
+        if (!locationId.city().isEmpty()) {
+            modifiedLocationId = locationId.bestLocationToApiLocation();
+        } else if (bestLocation_.isValid()) {
+            modifiedLocationId = bestLocation_.getId();
+        }
     }
 
     for (const api_responses::Location &l : locations_)

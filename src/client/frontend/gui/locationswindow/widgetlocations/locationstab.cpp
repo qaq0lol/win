@@ -27,6 +27,7 @@ LocationsTab::LocationsTab(QWidget *parent, Preferences *preferences, gui_locati
   , showAllTabs_(true)
   , curTab_(LOCATION_TAB_ALL_LOCATIONS)
   , isUnlimitedData_(true) // Assume true until told otherwise, so we make sure not to show the banner unless user is confirmed to be non-premium
+  , isDisconnected_(true)
 
 {
     connect(preferences_, &Preferences::appSkinChanged, this, &LocationsTab::onAppSkinChanged);
@@ -93,9 +94,20 @@ LocationsTab::LocationsTab(QWidget *parent, Preferences *preferences, gui_locati
     connect(viewFavoriteLocations_, &gui_locations::LocationsView::rePingLocationClicked, onRePingLocation);
     connect(viewSearchLocations, &gui_locations::LocationsView::rePingLocationClicked, onRePingLocation);
 
+    auto onEmptyListChanged = [this](bool) {
+        updateRefreshPingButtonState();
+        update();
+    };
+    connect(viewAllLocations, &gui_locations::LocationsView::emptyListStateChanged, this, onEmptyListChanged);
+    connect(viewConfiguredLocations, &gui_locations::LocationsView::emptyListStateChanged, this, onEmptyListChanged);
+    connect(viewStaticIpsLocations_, &gui_locations::LocationsView::emptyListStateChanged, this, onEmptyListChanged);
+    connect(viewFavoriteLocations_, &gui_locations::LocationsView::emptyListStateChanged, this, onEmptyListChanged);
+    connect(viewSearchLocations, &gui_locations::LocationsView::emptyListStateChanged, this, onEmptyListChanged);
+
     btnRefreshPing_ = new CommonWidgets::IconButtonWidget("REFRESH_ICON", this);
-    btnRefreshPing_->setToolTip(tr("Refresh Latency (Ping all locations)"));
-    connect(btnRefreshPing_, &QPushButton::clicked, this, &LocationsTab::rePingLocationsClicked);
+    connect(btnRefreshPing_, &CommonWidgets::IconButtonWidget::hoverEnter, this, &LocationsTab::onRefreshPingHoverEnter);
+    connect(btnRefreshPing_, &CommonWidgets::IconButtonWidget::hoverLeave, this, &LocationsTab::onRefreshPingHoverLeave);
+    connect(btnRefreshPing_, &QPushButton::clicked, this, &LocationsTab::onRefreshPingClicked);
 
     staticIPDeviceInfo_ = new StaticIPDeviceInfo(this);
     connect(staticIPDeviceInfo_, &StaticIPDeviceInfo::addStaticIpClicked, this, &LocationsTab::addStaticIpClicked);
@@ -115,6 +127,7 @@ LocationsTab::LocationsTab(QWidget *parent, Preferences *preferences, gui_locati
 
     connect(locationsModelManager, &gui_locations::LocationsModelManager::deviceNameChanged, this, &LocationsTab::onDeviceNameChanged);
     connect(locationsModelManager->locationsModel(), &gui_locations::LocationsModel::dataChanged, this, [this]() {
+        updateRefreshPingButtonState();
         update();
     });
     updateCustomConfigsEmptyListVisibility();
@@ -192,13 +205,7 @@ void LocationsTab::paintEvent(QPaintEvent *event)
 void LocationsTab::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (btnRefreshPing_) {
-        int baseY = preferences_->appSkin() == APP_SKIN::APP_SKIN_VAN_GOGH ? 14*G_SCALE : 34*G_SCALE;
-        int btnWidth = 24 * G_SCALE;
-        int btnHeight = 24 * G_SCALE;
-        int btnX = width() - btnWidth - 16 * G_SCALE;
-        btnRefreshPing_->setGeometry(btnX, baseY, btnWidth, btnHeight);
-    }
+    updateRefreshPingButtonGeometry();
 }
 
 void LocationsTab::onClickAllLocations()
@@ -212,6 +219,7 @@ void LocationsTab::onClickAllLocations()
     widgetAllLocations_->show();
     widgetAllLocations_->raise();
     updateRibbonVisibility();
+    updateRefreshPingButtonState();
     update();
 }
 
@@ -226,6 +234,7 @@ void LocationsTab::onClickConfiguredLocations()
     widgetConfiguredLocations_->show();
     widgetConfiguredLocations_->raise();
     updateRibbonVisibility();
+    updateRefreshPingButtonState();
 }
 
 void LocationsTab::onClickStaticIpsLocations()
@@ -239,6 +248,7 @@ void LocationsTab::onClickStaticIpsLocations()
     widgetStaticIpsLocations_->show();
     widgetStaticIpsLocations_->raise();
     updateRibbonVisibility();
+    updateRefreshPingButtonState();
 }
 
 void LocationsTab::onClickFavoriteLocations()
@@ -252,6 +262,7 @@ void LocationsTab::onClickFavoriteLocations()
     widgetFavoriteLocations_->show();
     widgetFavoriteLocations_->raise();
     updateRibbonVisibility();
+    updateRefreshPingButtonState();
 }
 
 void LocationsTab::onClickSearchLocations()
@@ -359,6 +370,8 @@ void LocationsTab::updateScaling()
     widgetConfiguredLocations_->updateScaling();
     widgetSearchLocations_->updateScaling();
     configFooterInfo_->updateScaling();
+    updateRefreshPingButtonGeometry();
+    updateRefreshPingButtonState();
     update();
 }
 
@@ -451,6 +464,7 @@ void LocationsTab::onAppSkinChanged(APP_SKIN s)
     Q_UNUSED(s);
     updateRibbonVisibility();
     updateLocationWidgetsGeometry(currentLocationListHeight_);
+    updateRefreshPingButtonGeometry();
 }
 
 void LocationsTab::onLanguageChanged()
@@ -465,6 +479,9 @@ void LocationsTab::onLanguageChanged()
     // Set new buttons
     widgetStaticIpsLocations_->emptyListWidget()->setButton(tr("Add"));
     updateCustomConfigsEmptyListVisibility();
+    if (btnRefreshPing_ && btnRefreshPing_->underMouse()) {
+        onRefreshPingHoverEnter();
+    }
 }
 
 int LocationsTab::headerHeight() const
@@ -496,6 +513,7 @@ void LocationsTab::onSearchFilterChanged(const QString &filter)
         widgetSearchLocations_->locationsView()->expandAll();
     }
     widgetSearchLocations_->locationsView()->scrollToTop();
+    updateRefreshPingButtonState();
     update();
 }
 
@@ -512,6 +530,87 @@ void LocationsTab::setDataRemaining(qint64 bytesUsed, qint64 bytesMax)
     isUnlimitedData_ = (bytesMax == -1);
     updateRibbonVisibility();
     upgradeBanner_->setDataRemaining(bytesUsed, bytesMax);
+}
+
+void LocationsTab::setConnectState(CONNECT_STATE state)
+{
+    bool isDisconnected = (state == CONNECT_STATE_DISCONNECTED);
+    if (isDisconnected_ != isDisconnected) {
+        isDisconnected_ = isDisconnected;
+        updateRefreshPingButtonState();
+    }
+}
+
+void LocationsTab::updateRefreshPingButtonGeometry()
+{
+    if (btnRefreshPing_) {
+        btnRefreshPing_->updateSize();
+        int baseY = preferences_->appSkin() == APP_SKIN::APP_SKIN_VAN_GOGH ? 14*G_SCALE : 34*G_SCALE;
+        int btnWidth = 24 * G_SCALE;
+        int btnHeight = 24 * G_SCALE;
+        int btnX = width() - btnWidth - 16 * G_SCALE;
+        btnRefreshPing_->setGeometry(btnX, baseY, btnWidth, btnHeight);
+    }
+}
+
+void LocationsTab::updateRefreshPingButtonState()
+{
+    WidgetSwitcher *currentWidget = getCurrentWidget();
+    int count = currentWidget ? currentWidget->locationsView()->count() : 0;
+    if (count == 0) {
+        btnRefreshPing_->hide();
+        TooltipController::instance().hideTooltip(TOOLTIP_ID_LOCATIONS_PING_TIME);
+        return;
+    }
+
+    btnRefreshPing_->show();
+
+    if (isDisconnected_) {
+        btnRefreshPing_->setUnhoverHoverOpacity(OPACITY_UNHOVER_ICON_STANDALONE, OPACITY_FULL);
+        btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? OPACITY_FULL : OPACITY_UNHOVER_ICON_STANDALONE);
+        btnRefreshPing_->setCursor(Qt::PointingHandCursor);
+    } else {
+        btnRefreshPing_->setUnhoverHoverOpacity(0.25, 0.4);
+        btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? 0.4 : 0.25);
+        btnRefreshPing_->setCursor(Qt::ForbiddenCursor);
+    }
+}
+
+void LocationsTab::onRefreshPingHoverEnter()
+{
+    if (!isDisconnected_) {
+        btnRefreshPing_->setCursor(Qt::ForbiddenCursor);
+    } else {
+        btnRefreshPing_->setCursor(Qt::PointingHandCursor);
+    }
+
+    QPoint pt = btnRefreshPing_->mapToGlobal(QPoint(btnRefreshPing_->width() / 2, -3 * G_SCALE));
+    TooltipInfo ti(TOOLTIP_TYPE_BASIC, TOOLTIP_ID_LOCATIONS_PING_TIME);
+    ti.x = pt.x();
+    ti.y = pt.y();
+    ti.tailtype = TOOLTIP_TAIL_BOTTOM;
+    ti.tailPosPercent = 0.5;
+    ti.parent = this;
+    if (isDisconnected_) {
+        ti.title = tr("Refresh Latency (Ping all locations)");
+    } else {
+        ti.title = tr("Ping unavailable while connected");
+    }
+    TooltipController::instance().showTooltipBasic(ti);
+}
+
+void LocationsTab::onRefreshPingHoverLeave()
+{
+    TooltipController::instance().hideTooltip(TOOLTIP_ID_LOCATIONS_PING_TIME);
+}
+
+void LocationsTab::onRefreshPingClicked()
+{
+    if (isDisconnected_) {
+        emit rePingLocationsClicked();
+    } else {
+        onRefreshPingHoverEnter();
+    }
 }
 
 } // namespace GuiLocations
