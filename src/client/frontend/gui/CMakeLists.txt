@@ -42,6 +42,8 @@ set(WS_TS_FILES
 # strings in said ui files will be added to the .ts output files.
 if (UPDATE_TRANSLATIONS)
     qt6_create_translation(WS_QM_FILES ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${WS_TS_FILES} OPTIONS -extensions cpp,h -locations none)
+else()
+    qt6_add_translation(WS_QM_FILES ${WS_TS_FILES})
 endif()
 
 set(PROJECT_SOURCES

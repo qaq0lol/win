@@ -59,7 +59,6 @@ private slots:
 private:
     const int LOCATIONS_TAB_HEIGHT_INIT = 398; // 7 * 50 + TAB_HEADER_HEIGHT
     static constexpr int FOOTER_HEIGHT = 16;
-    static constexpr int FOOTER_HEIGHT_FULL = FOOTER_HEIGHT + 2;
     static constexpr int MIN_VISIBLE_LOCATIONS = 4;
     static constexpr int MAX_VISIBLE_LOCATIONS = 12;
 

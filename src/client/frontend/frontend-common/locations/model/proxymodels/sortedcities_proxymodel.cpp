@@ -14,6 +14,7 @@ void SortedCitiesProxyModel::setLocationOrder(ORDER_LOCATION_TYPE orderLocationT
     if (orderLocationsType_ != orderLocationType)
     {
         orderLocationsType_ = orderLocationType;
+        setSortRole(orderLocationsType_ == ORDER_LOCATION_BY_LATENCY ? kPingTime : Qt::DisplayRole);
         invalidate();
     }
 }
@@ -45,25 +46,17 @@ bool SortedCitiesProxyModel::lessThanByLatency(const QModelIndex &left, const QM
 {
     int leftLatency = sourceModel()->data(left, kPingTime).toInt();
     int rightLatency = sourceModel()->data(right, kPingTime).toInt();
-    if (leftLatency == rightLatency)
+    const bool leftInvalid = (leftLatency < 0);
+    const bool rightInvalid = (rightLatency < 0);
+    if (leftInvalid != rightInvalid)
+    {
+        return !leftInvalid;
+    }
+    if (leftInvalid || leftLatency == rightLatency)
     {
         return sourceModel()->data(left).toString() < sourceModel()->data(right).toString();
     }
-    else
-    {
-        if (leftLatency == -1)
-        {
-            return false;
-        }
-        else if (rightLatency == -1)
-        {
-            return true;
-        }
-        else
-        {
-            return leftLatency < rightLatency;
-        }
-    }
+    return leftLatency < rightLatency;
 }
 
 } //namespace gui_locations

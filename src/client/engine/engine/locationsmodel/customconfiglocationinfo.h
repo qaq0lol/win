@@ -1,11 +1,18 @@
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include <QHostInfo>
 #include <QSharedPointer>
 #include <wsnet/WSNet.h>
 #include "baselocationinfo.h"
 #include "engine/customconfigs/icustomconfig.h"
 #include "engine/wireguardconfig/wireguardconfig.h"
+
+namespace wsnet {
+class WSNetCancelableCallback;
+}
 
 #ifdef WINDSCRIBE_BUILD_TESTS
 class TestCustomConfigLocationInfo;
@@ -20,6 +27,7 @@ class CustomConfigLocationInfo : public BaseLocationInfo
 public:
     explicit CustomConfigLocationInfo(const LocationID &locationId,
                                       QSharedPointer<const customconfigs::ICustomConfig> config);
+    ~CustomConfigLocationInfo() override;
 
     bool isExistSelectedNode() const override;
     QString getLogString() const override;
@@ -68,6 +76,8 @@ private:
 
     void resolveHostnamesForWireGuardConfig();
     void resolveHostnamesForOVPNConfig();
+    void cancelAllDnsRequests();
+    void startDnsLookup(const QString &hostname);
     QString getSelectedRemoteCommand() const;
     QString getOvpnData() const;
 
@@ -80,6 +90,9 @@ private:
     int selected_;          // index in remotes_ array
     int selectedHostname_;  // index in remotes_[selected].ipsForHostname, or 0 if
                             // remotes_[selected].isHostname == false
+
+    std::shared_ptr<bool> lifetimeGuard_;
+    std::vector<std::shared_ptr<wsnet::WSNetCancelableCallback>> dnsRequests_;
 
     bool isAllResolved() const;
 

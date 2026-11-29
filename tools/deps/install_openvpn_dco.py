@@ -3,7 +3,7 @@
 # Windscribe Build System
 # Copyright (c) 2020-2026, Windscribe Limited. All rights reserved.
 # ------------------------------------------------------------------------------
-# Purpose: installs wintun DLL and header file.
+# Purpose: installs OpenVPN DCO driver files.
 import os
 import sys
 import time

@@ -4,6 +4,7 @@
 # Copyright (c) 2020-2026, Windscribe Limited. All rights reserved.
 # ------------------------------------------------------------------------------
 import glob
+import json
 import multiprocessing
 import os
 import subprocess
@@ -66,11 +67,13 @@ def GetDependencyBuildRoot(build_libs_dir, depname):
     return buildroot_str
 
 
-def GetMakeBuildCommand():
+def GetMakeBuildCommand(build_libs_dir=None):
     global CACHED_MAKE_COMMAND
     if CACHED_MAKE_COMMAND is None:
         if utl.GetCurrentOS() == "win32":
-            buildroot_jom = GetDependencyBuildRoot("jom")
+            if build_libs_dir is None:
+                build_libs_dir = GetBuildLibsRoot(ParseProductArg())
+            buildroot_jom = GetDependencyBuildRoot(build_libs_dir, "jom")
             if buildroot_jom:
                 jom_exe_name = os.path.join(REPOSITORY_ROOT, buildroot_jom, "jom.exe")
                 if os.path.exists(jom_exe_name):
@@ -86,15 +89,16 @@ def GetMakeBuildCommand():
 
 
 def CheckChecksum(localfilename, expected_checksum):
-    f = open(localfilename, "rb")
-    h = hashlib.sha256()
-    filedata = f.read(64 * 1024)
-    while len(filedata) > 0:
-        h.update(filedata)
+    if not expected_checksum or not str(expected_checksum).strip():
+        raise ChecksumError("Missing expected checksum for {}.".format(localfilename))
+    with open(localfilename, "rb") as f:
+        h = hashlib.sha256()
         filedata = f.read(64 * 1024)
-    f.close()
+        while len(filedata) > 0:
+            h.update(filedata)
+            filedata = f.read(64 * 1024)
     actual_checksum = h.hexdigest().lower()
-    if actual_checksum != expected_checksum.lower():
+    if actual_checksum != str(expected_checksum).strip().lower():
         raise ChecksumError("Checksum mismatch for {}. Expected: {}, Actual: {}".
                             format(localfilename, expected_checksum, actual_checksum))
 
@@ -113,7 +117,7 @@ def VerifyGitCommit(dep_title, expected_commit):
 def DownloadFile(webfilename, localfilename, checksum=None):
     msg.Verbose("Downloading: \"{}\" to \"{}\"".format(webfilename, localfilename))
     if os.path.exists(localfilename):
-        utl.RemoveDirectory(localfilename)
+        utl.RemoveFile(localfilename)
     try:
         curl_exe = "curl.exe" if utl.GetCurrentOS() == "win32" else "curl"
         curl_cmd = [curl_exe, webfilename, "-o", localfilename, "-fL"]
@@ -185,7 +189,8 @@ def GetVisualStudioEnvironment(target_arm64_arch=False, native_arm64_host=False)
         architecture = "amd64_arm64"
     else:
         architecture = "amd64"
-    vs_installer_path = "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer"
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    vs_installer_path = os.path.join(program_files_x86, "Microsoft Visual Studio", "Installer")
     vs_path = DetectVisualStudioDir(vs_installer_path, legacy=False)
 
     for batfile in [
@@ -197,12 +202,12 @@ def GetVisualStudioEnvironment(target_arm64_arch=False, native_arm64_host=False)
             # path, so a list-form launch cannot find vcvarsall.bat. vcvarsall arm64
             # selects HostARM64 tools even when this process is x64 under emulation.
             process = subprocess.Popen(
-                "(\"{}\" {}>nul)&&\"{}\" -c \"import os; print(repr(os.environ))\"".format(
+                "(\"{}\" {}>nul)&&\"{}\" -c \"import json, os; print(json.dumps(dict(os.environ)))\"".format(
                     batfile, architecture, sys.executable), stdout=subprocess.PIPE, shell=True)
             stdout, _ = process.communicate()
             exitcode = process.wait()
             if exitcode == 0:
-                result = eval(stdout.decode('utf-8').strip('environ'))
+                result = json.loads(stdout.decode('utf-8'))
             break
     if not result:
         raise InstallError("Error setting up Visual Studio environment.")

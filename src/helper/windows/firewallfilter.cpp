@@ -212,10 +212,11 @@ void FirewallFilter::addFilters(HANDLE engineHandle, const wchar_t *connectingIp
     // split-tunnel permits below are non-persistent for the same reason.
     // add permit filter for TAP-adapters
     for (std::vector<NET_IFINDEX>::iterator it = taps.begin(); it != taps.end(); ++it) {
-        NET_LUID luid;
+        NET_LUID luid = {};
         NETIO_STATUS luidRet = ConvertInterfaceIndexToLuid(*it, &luid);
         if (luidRet != NO_ERROR) {
             spdlog::error("FirewallFilter::addFilters(), ConvertInterfaceIndexToLuid failed for ifIndex {}: {}", *it, luidRet);
+            continue;
         }
 
         // Always allow 10.255.255.0/24 (Windscribe reserved) regardless of custom config,
@@ -283,12 +284,24 @@ void FirewallFilter::addFilters(HANDLE engineHandle, const wchar_t *connectingIp
 
     addPermitFilterForVpnAndSystemServices(engineHandle, connectingIp);
 
-    // add permit filter for specific IPs
+    // add permit filter for specific IPs (runtime-only, persistent=false to avoid stale persisted rules)
     for (size_t i = 0; i < ips.size(); ++i) {
-        const std::vector<types::IpAddressRange> ipAddr = { types::IpAddressRange(ips[i]) };
-        ret = Utils::addFilterV4(engineHandle, nullptr, FWP_ACTION_PERMIT, 2, subLayerGUID_, FIREWALL_SUBLAYER_NAMEW, nullptr, &ipAddr);
-        if (!ret) {
-            spdlog::error("Could not add " WS_PRODUCT_NAME " IPs allow filter");
+        const types::IpAddressRange range(ips[i]);
+        const std::vector<types::IpAddressRange> ipAddr = { range };
+        if (range.isV4()) {
+            ret = Utils::addFilterV4(engineHandle, nullptr, FWP_ACTION_PERMIT, 2, subLayerGUID_, FIREWALL_SUBLAYER_NAMEW,
+                                     nullptr, &ipAddr, 0, 0, nullptr, false);
+            if (!ret) {
+                spdlog::error("Could not add " WS_PRODUCT_NAME " IPv4 allow filter");
+            }
+        } else if (range.isV6()) {
+            ret = Utils::addFilterV6(engineHandle, nullptr, FWP_ACTION_PERMIT, 2, subLayerGUID_, FIREWALL_SUBLAYER_NAMEW,
+                                     nullptr, &ipAddr, 0, 0, nullptr, false);
+            if (!ret) {
+                spdlog::error("Could not add " WS_PRODUCT_NAME " IPv6 allow filter");
+            }
+        } else {
+            spdlog::warn(L"FirewallFilter::addFilters(), skipping invalid IP address: {}", ips[i]);
         }
     }
 

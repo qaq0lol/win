@@ -23,6 +23,7 @@
 #include "version/ws_version.h"
 
 #ifdef Q_OS_WIN
+    #include <windows.h>
     #include "types/global_consts.h"
     #include "utils/crashhandler.h"
     #include "utils/installedantiviruses_win.h"
@@ -155,12 +156,20 @@ int main(int argc, char *argv[])
     signal(SIGTERM, handler_sigterm);
 #endif
 
+#ifdef Q_OS_WIN
+    // Harden DLL and Qt plugin search paths before constructing WindscribeApplication.
+    ::SetDllDirectoryW(L"");
+    ::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    qunsetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
+    qunsetenv("QT_PLUGIN_PATH");
+    // For Windows an empty list means searching plugins in the executable folder.
+    // Keep this active even in WINDSCRIBE_DEV_MODE to prevent loading conflicting host Qt plugins.
+    QCoreApplication::setLibraryPaths(QStringList());
+#endif
+
     // set Qt plugin library paths for non-dev builds
 #ifndef WINDSCRIBE_DEV_MODE
-#ifdef Q_OS_WIN
-        // For Windows an empty list means searching plugins in the executable folder
-        QCoreApplication::setLibraryPaths(QStringList());
-#elif defined (Q_OS_MACOS)
+#if defined (Q_OS_MACOS)
         QStringList pluginsPath;
         pluginsPath << MacUtils::getBundlePath() + "/Contents/PlugIns";
         QCoreApplication::setLibraryPaths(pluginsPath);
@@ -175,7 +184,7 @@ int main(int argc, char *argv[])
         QStringList pluginsPath;
         pluginsPath << QString::fromStdString(path) + "/plugins";
         QCoreApplication::setLibraryPaths(pluginsPath);
-    #endif
+#endif
 #endif
 
 #if defined(Q_OS_LINUX)

@@ -35,28 +35,30 @@ void UpgradeBanner::paintEvent(QPaintEvent *event)
     // draw background
     QPen pen = p.pen();
     pen.setColor(QColor(255, 255, 255, 26));
-    pen.setWidth(2);
+    pen.setWidth(2 * G_SCALE);
     p.setPen(pen);
     p.setBrush(QColor(9, 15, 25));
-    p.drawRoundedRect(QRect(0, 0, width(), height()), 8, 8);
+    p.drawRoundedRect(QRect(0, 0, width(), height()), 8 * G_SCALE, 8 * G_SCALE);
 
     // data left circle background
     pen.setColor(QColor(255, 255, 255, 51));
-    pen.setWidth(3);
+    pen.setWidth(3 * G_SCALE);
     p.setPen(pen);
     p.drawArc(QRect(12*G_SCALE, 12*G_SCALE, 40*G_SCALE, 40*G_SCALE), 0, 360*16);
 
     // data left circle
     pen.setColor(getStatusColor());
     p.setPen(pen);
-    double pct = 1 - (double)bytesUsed_/(double)bytesMax_;
+    double pct = (bytesMax_ > 0) ? (1.0 - (double)bytesUsed_ / (double)bytesMax_) : 0.0;
+    pct = qBound(0.0, pct, 1.0);
     p.drawArc(QRect(12*G_SCALE, 12*G_SCALE, 40*G_SCALE, 40*G_SCALE), 180*16, -pct*360*16);
 
     // text inside circle
     QFont font = FontManager::instance().getFont(9, QFont::Medium);
     p.setFont(font);
     QLocale locale(LanguageController::instance().getLanguage());
-    QString text = locale.formattedDataSize(bytesMax_ - bytesUsed_, 2, QLocale::DataSizeTraditionalFormat);
+    qint64 bytesRemaining = (bytesMax_ > 0) ? qMax<qint64>(0, bytesMax_ - bytesUsed_) : 0;
+    QString text = locale.formattedDataSize(bytesRemaining, 2, QLocale::DataSizeTraditionalFormat);
     QString word1 = text.section(" ", 0, 0, QString::SectionSkipEmpty);
     QString word2 = text.section(" ", 1, 1, QString::SectionSkipEmpty);
 
@@ -69,16 +71,18 @@ void UpgradeBanner::paintEvent(QPaintEvent *event)
     font = FontManager::instance().getFont(15, QFont::Medium);
     p.setFont(font);
     p.setPen(Qt::white);
-    p.drawText(68*G_SCALE, 12*G_SCALE, geometry().width() - 70*G_SCALE, 20*G_SCALE, Qt::AlignLeft, unlock);
+    p.drawText(68*G_SCALE, 12*G_SCALE, width() - 104*G_SCALE, 20*G_SCALE, Qt::AlignLeft, unlock);
 
     QString goPro = tr("Go Pro for unlimited everything");
     font = FontManager::instance().getFont(12, QFont::Normal);
     p.setFont(font);
     p.setPen(QColor(59, 255, 239, 179));
-    p.drawText(68*G_SCALE, 36*G_SCALE, geometry().width() - 70*G_SCALE, 16*G_SCALE, Qt::AlignLeft, goPro);
+    p.drawText(68*G_SCALE, 36*G_SCALE, width() - 104*G_SCALE, 16*G_SCALE, Qt::AlignLeft, goPro);
 
     QSharedPointer<IndependentPixmap> pm = ImageResourcesSvg::instance().getIndependentPixmap("locations/ARROW_RIGHT");
-    pm->draw(302*G_SCALE, 24*G_SCALE, 16*G_SCALE, 16*G_SCALE, &p);
+    if (pm) {
+        pm->draw(width() - 32*G_SCALE, (height() - 16*G_SCALE) / 2, 16*G_SCALE, 16*G_SCALE, &p);
+    }
 }
 
 void UpgradeBanner::enterEvent(QEnterEvent *event)

@@ -4,6 +4,7 @@
 # Copyright (c) 2020-2026, Windscribe Limited. All rights reserved.
 # ------------------------------------------------------------------------------
 # Purpose: Thin wrapper around CMake for building Windscribe
+import json
 import multiprocessing
 import os
 import shutil
@@ -21,6 +22,7 @@ from base.arghelper import ArgHelper
 
 # Windscribe settings
 CURRENT_OS = ""
+_CACHED_BUILD_ENV = None
 
 arghelper = ArgHelper(sys.argv)
 
@@ -82,32 +84,24 @@ def get_ccache_path():
 
 
 def get_build_environment():
-    """Get environment variables for building."""
-    buildenv = os.environ.copy()
-    vcpkg_root = os.getenv('VCPKG_ROOT')
-    if CURRENT_OS == "win32":
-        buildenv.update({"MAKEFLAGS": "S"})
-        buildenv.update(iutl.GetVisualStudioEnvironment(
-            arghelper.target_arm64_arch(), arghelper.native_arm64_host()))
-        if vcpkg_root:
-            buildenv["VCPKG_ROOT"] = vcpkg_root
-    return buildenv
+    """Get environment variables for building (cached per process)."""
+    global _CACHED_BUILD_ENV
+    if _CACHED_BUILD_ENV is None:
+        buildenv = os.environ.copy()
+        vcpkg_root = os.getenv('VCPKG_ROOT')
+        if CURRENT_OS == "win32":
+            buildenv.update({"MAKEFLAGS": "S"})
+            buildenv.update(iutl.GetVisualStudioEnvironment(
+                arghelper.target_arm64_arch(), arghelper.native_arm64_host()))
+            if vcpkg_root:
+                buildenv["VCPKG_ROOT"] = vcpkg_root
+        _CACHED_BUILD_ENV = buildenv
+    return _CACHED_BUILD_ENV.copy()
 
 
 def run_cmake_configure(build_dir):
     """Run CMake configure step."""
     msg.Info("Configuring CMake...")
-
-    # Remove CMake cache to allow reconfiguration with different paths
-    cache_file = os.path.join(build_dir, "CMakeCache.txt")
-    cmake_files_dir = os.path.join(build_dir, "CMakeFiles")
-
-    if os.path.exists(cache_file):
-        msg.Info("Removing existing CMake cache...")
-        os.remove(cache_file)
-
-    if os.path.exists(cmake_files_dir):
-        shutil.rmtree(cmake_files_dir)
 
     cmake_args = ["cmake", "-S", pathhelper.ROOT_DIR, "-B", build_dir]
     cmake_args.extend(get_cmake_configure_args())
@@ -115,7 +109,31 @@ def run_cmake_configure(build_dir):
     if CURRENT_OS == "win32":
         cmake_args.extend(["-G", "Ninja"])
 
+    cache_file = os.path.join(build_dir, "CMakeCache.txt")
+    cmake_files_dir = os.path.join(build_dir, "CMakeFiles")
+    args_state_file = os.path.join(build_dir, ".cmake_configure_args.json")
+
+    args_changed = False
+    if os.path.exists(cache_file):
+        try:
+            with open(args_state_file, "r", encoding="utf-8") as f:
+                prev_args = json.load(f)
+            args_changed = (prev_args != cmake_args)
+        except (OSError, ValueError):
+            args_changed = True
+
+    if arghelper.clean() or args_changed:
+        if os.path.exists(cache_file):
+            msg.Info("Removing existing CMake cache...")
+            os.remove(cache_file)
+        if os.path.exists(cmake_files_dir):
+            shutil.rmtree(cmake_files_dir)
+
     iutl.RunCommand(cmake_args, env=get_build_environment())
+
+    os.makedirs(build_dir, exist_ok=True)
+    with open(args_state_file, "w", encoding="utf-8") as f:
+        json.dump(cmake_args, f)
 
 
 def run_cmake_build(build_dir):

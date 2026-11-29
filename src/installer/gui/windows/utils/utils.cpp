@@ -74,9 +74,10 @@ optional<DWORD> instExec(const wstring& appName, const wstring& commandLine, DWO
     BOOL result = ::CreateProcess(nullptr, exec.get(), nullptr, nullptr, false, CREATE_DEFAULT_ERROR_MODE,
                                   nullptr, lpCurrentDirectory, &si, &pi);
     if (result == FALSE) {
-        spdlog::error(L"Process::InstExec CreateProcess({}) failed ({})", exec.get(), ::GetLastError());
+        const DWORD err = ::GetLastError();
+        spdlog::error(L"Process::InstExec CreateProcess({}) failed ({})", exec.get(), err);
         if (lastError) {
-            *lastError = ::GetLastError();
+            *lastError = err;
         }
         return nullopt;
     }
@@ -89,18 +90,20 @@ optional<DWORD> instExec(const wstring& appName, const wstring& commandLine, DWO
 
     DWORD waitResult = ::WaitForInputIdle(pi.hProcess, timeoutMS);
     if (waitResult == WAIT_FAILED) {
-        if (::GetLastError() != ERROR_NOT_GUI_PROCESS) {
+        const DWORD err = ::GetLastError();
+        if (err != ERROR_NOT_GUI_PROCESS) {
             // We're not treating this error as critical, but still want to note it.
-            spdlog::error(L"Process::InstExec WaitForInputIdle failed ({})", ::GetLastError());
+            spdlog::error(L"Process::InstExec WaitForInputIdle failed ({})", err);
         }
     }
 
     waitResult = ::WaitForSingleObject(pi.hProcess, timeoutMS);
 
     if (waitResult == WAIT_FAILED) {
-        spdlog::error(L"Process::InstExec WaitForSingleObject failed ({})", ::GetLastError());
+        const DWORD err = ::GetLastError();
+        spdlog::error(L"Process::InstExec WaitForSingleObject failed ({})", err);
         if (lastError) {
-            *lastError = ::GetLastError();
+            *lastError = err;
         }
         return nullopt;
     }
@@ -113,9 +116,10 @@ optional<DWORD> instExec(const wstring& appName, const wstring& commandLine, DWO
     DWORD processExitCode;
     result = ::GetExitCodeProcess(pi.hProcess, &processExitCode);
     if (result == FALSE) {
-        spdlog::error(L"Process::InstExec GetExitCodeProcess failed ({})", ::GetLastError());
+        const DWORD err = ::GetLastError();
+        spdlog::error(L"Process::InstExec GetExitCodeProcess failed ({})", err);
         if (lastError) {
-            *lastError = ::GetLastError();
+            *lastError = err;
         }
         return nullopt;
     }

@@ -20,7 +20,8 @@ signals:
     void clicked();
 
 protected:
-    void paintEvent(QPaintEvent *event);
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QString icon_;
@@ -29,7 +30,8 @@ private:
     int textHeight_;
     CommonWidgets::TextButtonWidget *button_;
 
+    void updateTextHeight();
     void updateButtonPos();
 };
 
-} // namespace GuiLocation
+} // namespace GuiLocations

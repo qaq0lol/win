@@ -73,18 +73,19 @@ void Uninstaller::DelayDeleteFile(const wstring Filename, const unsigned int Max
     // SubsequentRetryDelayMS msec after subsequent tries.
     for (unsigned int I = 0; I < MaxTries; I++) {
         if (I == 1) {
-            Sleep(FirstRetryDelayMS);
+            ::Sleep(FirstRetryDelayMS);
         }
-        else {
-            if (I > 1) {
-                Sleep(SubsequentRetryDelayMS);
-            }
+        else if (I > 1) {
+            ::Sleep(SubsequentRetryDelayMS);
+        }
 
-            DWORD error;
-            error = GetLastError();
-            if (deleteFile(Filename) || (error == ERROR_FILE_NOT_FOUND) || (error == ERROR_PATH_NOT_FOUND)) {
-                break;
-            }
+        if (deleteFile(Filename)) {
+            break;
+        }
+
+        const DWORD error = ::GetLastError();
+        if ((error == ERROR_FILE_NOT_FOUND) || (error == ERROR_PATH_NOT_FOUND)) {
+            break;
         }
     }
 }
@@ -177,13 +178,19 @@ bool Uninstaller::RunSecondPhase()
 
     spdlog::info(L"Running uninstall second phase with path: {}", path_for_installation);
 
+    wstring appRegSubkey = ApplicationInfo::appRegistryKey();
+    const wstring hkcuPrefix = L"HKEY_CURRENT_USER\\";
+    if (appRegSubkey.rfind(hkcuPrefix, 0) == 0) {
+        appRegSubkey.erase(0, hkcuPrefix.size());
+    }
+
     // Clear any existing auto-login entries.
-    Registry::regDeleteProperty(HKEY_CURRENT_USER, L"Software\\Windscribe\\Windscribe2", L"username");
-    Registry::regDeleteProperty(HKEY_CURRENT_USER, L"Software\\Windscribe\\Windscribe2", L"password");
+    Registry::regDeleteProperty(HKEY_CURRENT_USER, appRegSubkey.c_str(), L"username");
+    Registry::regDeleteProperty(HKEY_CURRENT_USER, appRegSubkey.c_str(), L"password");
 
     if (!isSilent_) {
         spdlog::info(L"turn off firewall: {}", path_for_installation);
-        Utils::instExec(Path::append(path_for_installation, L"WindscribeService.exe"), L"-firewall_off", INFINITE, SW_HIDE);
+        Utils::instExec(Path::append(path_for_installation, ApplicationInfo::serviceName() + L".exe"), L"-firewall_off", INFINITE, SW_HIDE);
     }
 
     spdlog::info(L"uninstall WireGuard service");
@@ -214,7 +221,7 @@ bool Uninstaller::RunSecondPhase()
 
     // open uninstall screen in browser
     wstring userId;
-    Registry::RegQueryStringValue(HKEY_CURRENT_USER, L"Software\\Windscribe\\Windscribe2\\", L"userId", userId);
+    Registry::RegQueryStringValue(HKEY_CURRENT_USER, appRegSubkey.c_str(), L"userId", userId);
 
     // Validate userId to block a value containing a double-quote or whitespace from breaking out of the quoted
     // argument and injecting additional tokens that explorer would treat as further items to launch.

@@ -32,7 +32,9 @@ protected:
         Q_UNUSED(event);
         QPainter painter(this);
         QSharedPointer<IndependentPixmap> pixmapBorderExtension = ImageResourcesSvg::instance().getIndependentPixmap("background/MAIN_BORDER_TOP_INNER_EXTENSION");
-        pixmapBorderExtension->draw(0, 0, width(), height(), &painter);
+        if (pixmapBorderExtension) {
+            pixmapBorderExtension->draw(0, 0, width(), height(), &painter);
+        }
     }
 };
 
@@ -130,10 +132,12 @@ void LocationsWindow::paintEvent(QPaintEvent *event)
 
     // footer handle
     QSharedPointer<IndependentPixmap> footerIcon = ImageResourcesSvg::instance().getIndependentPixmap("FOOTER");
-    p.setOpacity(resizeIconOpacity_);
-    footerIcon->draw(width() / 2 - footerIcon->width() / 2,
-                     height() - FOOTER_HEIGHT*G_SCALE / 2 - footerIcon->height() / 2,
-                     &p);
+    if (footerIcon) {
+        p.setOpacity(resizeIconOpacity_);
+        footerIcon->draw(width() / 2 - footerIcon->width() / 2,
+                         height() - FOOTER_HEIGHT*G_SCALE / 2 - footerIcon->height() / 2,
+                         &p);
+    }
 }
 
 void LocationsWindow::resizeEvent(QResizeEvent *event)
@@ -207,7 +211,7 @@ void LocationsWindow::mouseReleaseEvent(QMouseEvent *event)
 QRect LocationsWindow::getResizeHandleClickableRect()
 {
     return QRect(width() / 2 - 14*G_SCALE,
-                 height() - FOOTER_HEIGHT_FULL*G_SCALE / 2 - 2*G_SCALE,
+                 height() - FOOTER_HEIGHT*G_SCALE / 2 - 4*G_SCALE,
                  28*G_SCALE, 8*G_SCALE);
 }
 

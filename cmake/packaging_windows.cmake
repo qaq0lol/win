@@ -98,7 +98,8 @@ if(BUILD_INSTALLER)
     file(MAKE_DIRECTORY "${BUILD_SYMBOLS_DIR}")
     file(MAKE_DIRECTORY "${BUILD_BOOTSTRAP_FILES}")
 
-    set(WINDSCRIBE_7Z_FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/installer/${INSTALLER_TYPE}/windows/installer/resources/${WS_PRODUCT_NAME_LOWER}.7z")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/resources")
+    set(WINDSCRIBE_7Z_FILE "${CMAKE_BINARY_DIR}/generated/resources/${WS_PRODUCT_NAME_LOWER}.7z")
 
     if(BUILD_APP)
         file(REMOVE "${WINDSCRIBE_7Z_FILE}")
@@ -125,7 +126,8 @@ endif()
 
 # Bootstrap packaging - packages installer.exe and builds bootstrap
 if(BUILD_BOOTSTRAP)
-    set(WINDSCRIBE_INSTALLER_7Z "${CMAKE_CURRENT_SOURCE_DIR}/src/installer/${INSTALLER_TYPE}/windows/bootstrap/resources/${WS_PRODUCT_NAME_LOWER}installer.7z")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/resources")
+    set(WINDSCRIBE_INSTALLER_7Z "${CMAKE_BINARY_DIR}/generated/resources/${WS_PRODUCT_NAME_LOWER}installer.7z")
 
     if(BUILD_INSTALLER)
         file(REMOVE "${WINDSCRIBE_INSTALLER_7Z}")
@@ -163,10 +165,10 @@ if(BUILD_BOOTSTRAP OR SIGN_BOOTSTRAP)
     add_custom_target(deploy ALL)
 
     if(SIGN_BOOTSTRAP)
-        # When signing, deploy should run AFTER sign-bootstrap
-        # Note: We can't use if(TARGET sign-bootstrap) because sign_bootstrap.cmake
-        # is included after this file, so the target doesn't exist yet
-        add_dependencies(deploy sign-bootstrap)
+        # When signing, ws_setup_windows_signing_targets() wires deploy -> sign-bootstrap
+        if(TARGET sign-bootstrap)
+            add_dependencies(deploy sign-bootstrap)
+        endif()
     elseif(BUILD_BOOTSTRAP)
         # When building (not signing), deploy runs after bootstrap
         add_dependencies(deploy ${WS_WIN_BOOTSTRAP_TARGET})

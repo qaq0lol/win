@@ -1,4 +1,8 @@
 #include "customconfiglocationinfo.h"
+
+#include <QSet>
+#include <wsnet/WSNetCancelableCallback.h>
+
 #include "engine/customconfigs/ovpncustomconfig.h"
 #include "engine/customconfigs/wireguardcustomconfig.h"
 #include "utils/log/categories.h"
@@ -11,8 +15,48 @@ using namespace wsnet;
 namespace locationsmodel {
 
 CustomConfigLocationInfo::CustomConfigLocationInfo(const LocationID &locationId, QSharedPointer<const customconfigs::ICustomConfig> config) :
-    BaseLocationInfo(locationId, config->filename()), config_(config), globalPort_(0), bAllResolved_(false), selected_(0), selectedHostname_(0)
+    BaseLocationInfo(locationId, config->filename()), config_(config), globalPort_(0), bAllResolved_(false), selected_(0), selectedHostname_(0),
+    lifetimeGuard_(std::make_shared<bool>(true))
 {
+}
+
+CustomConfigLocationInfo::~CustomConfigLocationInfo()
+{
+    lifetimeGuard_.reset();
+    cancelAllDnsRequests();
+}
+
+void CustomConfigLocationInfo::cancelAllDnsRequests()
+{
+    for (const auto &handle : dnsRequests_) {
+        if (handle) {
+            handle->cancel();
+        }
+    }
+    dnsRequests_.clear();
+}
+
+void CustomConfigLocationInfo::startDnsLookup(const QString &hostname)
+{
+    std::weak_ptr<bool> guard = lifetimeGuard_;
+    auto callback = [this, guard](std::uint64_t requestId, const std::string &resolvedHostname, std::shared_ptr<WSNetDnsRequestResult> result) {
+        Q_UNUSED(requestId);
+        if (guard.expired()) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, guard, resolvedHostname, result] { // NOLINT: false positive for memory leak
+            if (guard.expired()) {
+                return;
+            }
+            onDnsRequestFinished(resolvedHostname, result);
+        }, Qt::QueuedConnection);
+    };
+    // Custom configs may legitimately point at v6-only or dual-stack hostnames. We must
+    // ask for both families so we can see when the resolver returns only IPv6 and warn
+    // the user clearly instead of silently failing the firewall path. The actual
+    // connection still uses IPv4 only — see onDnsRequestFinished().
+    auto handle = WSNet::instance()->dnsResolver()->lookup(hostname.toStdString(), 0, IpFamily::kBoth, callback);
+    dnsRequests_.push_back(handle);
 }
 
 bool CustomConfigLocationInfo::isExistSelectedNode() const
@@ -55,9 +99,8 @@ void CustomConfigLocationInfo::resolveHostnames()
         return;
     }
 
-    // A resolve is already in flight: a second pass would append duplicate remotes_ entries that
-    // onDnsRequestFinished can never mark resolved (it stops at the first hostname match), so
-    // hostnamesResolved would never fire. The in-flight completion emits for this attempt too.
+    // A resolve is already in flight: a second pass would append duplicate remotes_ entries.
+    // The in-flight completion emits for this attempt too.
     if (!remotes_.isEmpty())
     {
         return;
@@ -88,7 +131,7 @@ void CustomConfigLocationInfo::resolveHostnamesForWireGuardConfig()
     globalPort_ = config->getEndpointPort();
     globalProtocol_ = "WireGuard";
 
-    bool isExistsHostnames = false;
+    QSet<QString> uniqueHostnames;
     const auto remotes = config->hostnames();
     for (const auto &remote : remotes)
     {
@@ -104,31 +147,27 @@ void CustomConfigLocationInfo::resolveHostnamesForWireGuardConfig()
         RemoteDescr rd;
         rd.ipOrHostname_ = remote;
         rd.isHostname = false;
+        rd.isResolved = false;
         rd.port = globalPort_;
         if (!NetworkingValidation::isIp(remote))
         {
             rd.isHostname = true;
-            rd.isResolved = false;
-            isExistsHostnames = true;
-
-            auto callback = [this] (std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
-            {
-                QMetaObject::invokeMethod(this, [this, hostname, result] { // NOLINT: false positive for memory leak
-                    onDnsRequestFinished(hostname, result);
-                });
-            };
-            // Custom configs may legitimately point at v6-only or dual-stack hostnames. We must
-            // ask for both families so we can see when the resolver returns only IPv6 and warn
-            // the user clearly instead of silently failing the firewall path. The actual
-            // connection still uses IPv4 only — see onDnsRequestFinished().
-            WSNet::instance()->dnsResolver()->lookup(remote.toStdString(), 0, IpFamily::kBoth, callback);
+            uniqueHostnames.insert(remote);
         }
         remotes_ << rd;
     }
-    if (!isExistsHostnames)
+
+    if (uniqueHostnames.isEmpty())
     {
         bAllResolved_ = true;
         emit hostnamesResolved();
+    }
+    else
+    {
+        for (const QString &hostname : std::as_const(uniqueHostnames))
+        {
+            startDnsLookup(hostname);
+        }
     }
 }
 
@@ -144,7 +183,7 @@ void CustomConfigLocationInfo::resolveHostnamesForOVPNConfig()
     globalPort_ = config->globalPort();
     globalProtocol_ = config->globalProtocol();
 
-    bool isExistsHostnames = false;
+    QSet<QString> uniqueHostnames;
     const QVector<customconfigs::RemoteCommandLine> remotes = config->remotes();
     for (const auto &remote : remotes)
     {
@@ -160,6 +199,7 @@ void CustomConfigLocationInfo::resolveHostnamesForOVPNConfig()
             RemoteDescr rd;
             rd.ipOrHostname_ = remote.hostname;
             rd.isHostname = false;
+            rd.isResolved = false;
 
             rd.port = remote.port;
             rd.protocol = remote.protocol;
@@ -180,21 +220,21 @@ void CustomConfigLocationInfo::resolveHostnamesForOVPNConfig()
 
             remotes_ << rd;
 
-            isExistsHostnames = true;
-
-            auto callback = [this] (std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
-            {
-                QMetaObject::invokeMethod(this, [this, hostname, result] { // NOLINT: false positive for memory leak
-                    onDnsRequestFinished(hostname, result);
-                });
-            };
-            WSNet::instance()->dnsResolver()->lookup(remote.hostname.toStdString(), 0, IpFamily::kBoth, callback);
+            uniqueHostnames.insert(remote.hostname);
         }
     }
-    if (!isExistsHostnames)
+
+    if (uniqueHostnames.isEmpty())
     {
         bAllResolved_ = true;
         emit hostnamesResolved();
+    }
+    else
+    {
+        for (const QString &hostname : std::as_const(uniqueHostnames))
+        {
+            startDnsLookup(hostname);
+        }
     }
 }
 
@@ -286,6 +326,18 @@ bool CustomConfigLocationInfo::isAllowFirewallAfterConnection() const
 
 void CustomConfigLocationInfo::selectNextNode()
 {
+    if (remotes_.isEmpty())
+    {
+        return;
+    }
+
+    if (selected_ < 0 || selected_ >= remotes_.count())
+    {
+        selected_ = 0;
+        selectedHostname_ = 0;
+        return;
+    }
+
     if (remotes_[selected_].isHostname)
     {
         if (selectedHostname_ < (remotes_[selected_].ipsForHostname_.count() - 1))
@@ -336,41 +388,48 @@ QString CustomConfigLocationInfo::getLogString() const
 void CustomConfigLocationInfo::onDnsRequestFinished(const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
 {
     const QString qHostname = QString::fromStdString(hostname);
+
+    // We requested kBoth so we can detect v6-only / dual-stack cases explicitly. The
+    // VPN data path is still v4-only today, so we filter to v4 here. When v6 was the
+    // only answer, log a clear warning and leave ipsForHostname_ empty — that drives
+    // isExistSelectedNode()=false on this remote so doConnect() reports a real error
+    // instead of silently being killed by the firewall.
+    QStringList ipv4List;
+    QStringList ipv6List;
+    if (result) {
+        for (const auto &ip : result->ips()) {
+            const QString qip = QString::fromStdString(ip);
+            if (NetworkingValidation::isIpv4(qip)) {
+                ipv4List << qip;
+            } else if (NetworkingValidation::isIpv6(qip)) {
+                ipv6List << qip;
+            }
+        }
+    }
+
+    bool matchedAny = false;
     for (int i = 0; i < remotes_.count(); ++i) {
         if (remotes_[i].isHostname && remotes_[i].ipOrHostname_ == qHostname) {
-            // We requested kBoth so we can detect v6-only / dual-stack cases explicitly. The
-            // VPN data path is still v4-only today, so we filter to v4 here. When v6 was the
-            // only answer, log a clear warning and leave ipsForHostname_ empty — that drives
-            // isExistSelectedNode()=false on this remote so doConnect() reports a real error
-            // instead of silently being killed by the firewall.
-            QStringList ipv4List;
-            QStringList ipv6List;
-            for (const auto &ip : result->ips()) {
-                const QString qip = QString::fromStdString(ip);
-                if (NetworkingValidation::isIpv4(qip)) {
-                    ipv4List << qip;
-                } else if (NetworkingValidation::isIpv6(qip)) {
-                    ipv6List << qip;
-                }
-            }
             remotes_[i].ipsForHostname_ = ipv4List;
-
-            if (!ipv4List.isEmpty()) {
-                qCInfo(LOG_CONNECTION) << "Hostname:" << qHostname << "resolved (IPv4) ->" << ipv4List.join("; ");
-                if (!ipv6List.isEmpty()) {
-                    qCInfo(LOG_CONNECTION) << "Hostname:" << qHostname
-                                           << "also has IPv6 addresses, ignored (IPv6 endpoints are not supported yet):"
-                                           << ipv6List.join("; ");
-                }
-            } else if (!ipv6List.isEmpty()) {
-                qCWarning(LOG_CONNECTION) << "Hostname:" << qHostname
-                                          << "resolved only to IPv6 addresses, skipping. IPv6 endpoint connections are not implemented yet. Addresses:"
-                                          << ipv6List.join("; ");
-            } else {
-                qCWarning(LOG_CONNECTION) << "Hostname:" << qHostname << "did not resolve to any IP";
-            }
             remotes_[i].isResolved = true;
-            break;
+            matchedAny = true;
+        }
+    }
+
+    if (matchedAny) {
+        if (!ipv4List.isEmpty()) {
+            qCInfo(LOG_CONNECTION) << "Hostname:" << qHostname << "resolved (IPv4) ->" << ipv4List.join("; ");
+            if (!ipv6List.isEmpty()) {
+                qCInfo(LOG_CONNECTION) << "Hostname:" << qHostname
+                                       << "also has IPv6 addresses, ignored (IPv6 endpoints are not supported yet):"
+                                       << ipv6List.join("; ");
+            }
+        } else if (!ipv6List.isEmpty()) {
+            qCWarning(LOG_CONNECTION) << "Hostname:" << qHostname
+                                      << "resolved only to IPv6 addresses, skipping. IPv6 endpoint connections are not implemented yet. Addresses:"
+                                      << ipv6List.join("; ");
+        } else {
+            qCWarning(LOG_CONNECTION) << "Hostname:" << qHostname << "did not resolve to any IP";
         }
     }
 

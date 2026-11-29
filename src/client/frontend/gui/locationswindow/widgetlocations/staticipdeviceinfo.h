@@ -16,6 +16,7 @@ public:
     QSize sizeHint() const override;
 
     void setDeviceName(QString deviceName);
+    void updateScaling();
 
 signals:
     void addStaticIpClicked();

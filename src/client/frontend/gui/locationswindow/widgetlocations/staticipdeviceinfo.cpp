@@ -32,6 +32,14 @@ void StaticIPDeviceInfo::setDeviceName(QString deviceName)
     update();
 }
 
+void StaticIPDeviceInfo::updateScaling()
+{
+    addButton_->setFont(FontManager::instance().getFont(12, QFont::Normal));
+    addButton_->updateSize();
+    updatePositions();
+    update();
+}
+
 QSize StaticIPDeviceInfo::sizeHint() const
 {
     return QSize(WINDOW_WIDTH * G_SCALE, height());
@@ -82,6 +90,7 @@ void StaticIPDeviceInfo::paintEvent(QPaintEvent *event)
 void StaticIPDeviceInfo::onLanguageChanged()
 {
     addButton_->setText(tr("Add"));
+    updatePositions();
     update();
 }
 

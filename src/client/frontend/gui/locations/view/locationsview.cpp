@@ -12,6 +12,7 @@
 namespace gui_locations {
 
 LocationsView::LocationsView(QWidget *parent, QAbstractItemModel *model) : QScrollArea(parent)
+  , isDisconnected_(true)
 {
     setFrameStyle(QFrame::NoFrame);
     setFocusPolicy(Qt::NoFocus);
@@ -70,8 +71,16 @@ void LocationsView::setShowLocationLoad(bool isShowLocationLoad)
     widget_->setShowLocationLoad(isShowLocationLoad);
 }
 
+void LocationsView::setIsDisconnected(bool isDisconnected)
+{
+    isDisconnected_ = isDisconnected;
+    widget_->setIsDisconnected(isDisconnected);
+}
+
 void LocationsView::updateScaling()
 {
+    scrollBar_->setSingleStep(qCeil(LOCATION_ITEM_HEIGHT * G_SCALE));
+    scrollBar_->setFixedWidth(kScrollBarWidth * G_SCALE);
     scrollBar_->updateCustomStyleSheet();
     widget_->updateScaling();
 }
@@ -146,8 +155,7 @@ void LocationsView::ensureVisible(int top, int bottom)
 
 bool LocationsView::isCursorInList()
 {
-    const QPoint widgetPos = geometry().topLeft();
-    const QPoint widgetPosGlobal = this->mapToGlobal(widgetPos);
+    const QPoint widgetPosGlobal = this->mapToGlobal(QPoint(0, 0));
     const QRect widgetRectGlobal(widgetPosGlobal.x(), widgetPosGlobal.y(), widget_->geometry().width(), geometry().height());
     return widgetRectGlobal.contains(QCursor::pos());
 }
@@ -191,4 +199,3 @@ void LocationsView::setShowCountryFlagForCity(bool show)
 }
 
 } // namespace gui_locations
-

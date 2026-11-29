@@ -49,7 +49,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmd
     ArgumentsParser argumentParser;
     const bool argsOk = argumentParser.parse();
 
-    bool isSilent = argumentParser.getArg(L"/VERYSILENT", nullptr);
+    bool isSilent = argumentParser.getArg(L"/VERYSILENT", nullptr) || argumentParser.getArg(L"/SILENT", nullptr);
     std::wstring uninstExeFile;
     bool isSecondPhase = argumentParser.getArg(L"/SECONDPHASE", &uninstExeFile);
 

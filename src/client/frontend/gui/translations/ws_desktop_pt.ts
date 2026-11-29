@@ -291,6 +291,14 @@
         <source>Add</source>
         <translation>Adicionar</translation>
     </message>
+    <message>
+        <source>Refresh Latency (Ping all locations)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ping unavailable while connected</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>GuiLocations::StaticIPDeviceInfo</name>
@@ -2828,6 +2836,10 @@ Se a reinstalação não ajudar, entre em contato com o suporte do Windscribe pa
     <message>
         <source>Unknown Config Error</source>
         <translation>Erro de configuração desconhecido</translation>
+    </message>
+    <message>
+        <source>Click to test ping</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

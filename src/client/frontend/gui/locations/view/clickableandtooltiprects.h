@@ -14,8 +14,7 @@ enum class TooltipRect {
 enum class ClickableRect {
     kNone = -1,
     kFavorite,
-    kErrorIcon,
     kPingLatency
 };
 
-} // namespace gui
+} // namespace gui_locations

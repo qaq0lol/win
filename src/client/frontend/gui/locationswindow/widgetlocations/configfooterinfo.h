@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractButton>
+#include <QResizeEvent>
 #include <QVariantAnimation>
 #include "commonwidgets/iconbuttonwidget.h"
 #include "tooltips/tooltiptypes.h"
@@ -22,6 +23,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -42,7 +44,7 @@ private:
     void updateDisplayText();
     void updateButtonRects();
 
-    bool pressed_;
+    int pressedButtonIndex_;
     QString fullText_;
     QString displayText_;
     QRect displayTextRect_;

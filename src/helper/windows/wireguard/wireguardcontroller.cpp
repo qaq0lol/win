@@ -337,7 +337,7 @@ HANDLE WireGuardController::getKernelInterfaceHandle() const
                 std::string("WireGuardController::getKernelInterfaceHandle - CM_Get_Device_Interface_List_SizeW failed: ") + std::to_string(confRet));
         }
 
-        std::unique_ptr< wchar_t > interfaceName(new wchar_t[requiredSize]);
+        std::unique_ptr<wchar_t[]> interfaceName(new wchar_t[requiredSize]);
 
         confRet = ::CM_Get_Device_Interface_ListW((GUID*)&GUID_DEVINTERFACE_NET, (DEVINSTID_W)buffer.get(),
                                                   interfaceName.get(), requiredSize, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
@@ -392,32 +392,93 @@ void WireGuardController::getAmneziaWGStatus(ULONG64& lastHandshake, ULONG64& tx
     // The adapter name is WS_APP_IDENTIFIER "Wireguard" as defined in ServiceMain.cpp
     std::wstring pipeName = L"\\\\.\\pipe\\ProtectedPrefix\\Administrators\\AmneziaWG\\" + kWireGuardAdapterIdentifier;
 
-    wsl::Win32Handle hPipe(::CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL));
+    wsl::Win32Handle hPipe(::CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL));
 
     if (!hPipe.isValid()) {
         throw std::system_error(::GetLastError(), std::system_category(),
             "WireGuardController::getAmneziaWGStatus - CreateFileW failed to open named pipe");
     }
 
-    const char* command = "get=1\n\n";
-    DWORD bytesWritten = 0;
-    if (!::WriteFile(hPipe.getHandle(), command, static_cast<DWORD>(strlen(command)), &bytesWritten, NULL)) {
+    wsl::Win32Handle ioEvent(::CreateEventW(NULL, TRUE, FALSE, NULL));
+    if (!ioEvent.isValid()) {
         throw std::system_error(::GetLastError(), std::system_category(),
-            "WireGuardController::getAmneziaWGStatus - WriteFile failed");
+            "WireGuardController::getAmneziaWGStatus - CreateEventW failed");
+    }
+
+    constexpr DWORD kPipeIoTimeoutMs = 5000;
+    constexpr size_t kMaxResponseBytes = 1024 * 1024; // 1 MiB
+
+    const char* command = "get=1\n\n";
+    const DWORD commandLen = static_cast<DWORD>(strlen(command));
+    DWORD totalWritten = 0;
+    while (totalWritten < commandLen) {
+        OVERLAPPED writeOv = {};
+        writeOv.hEvent = ioEvent.getHandle();
+        ::ResetEvent(ioEvent.getHandle());
+
+        DWORD bytesWritten = 0;
+        if (!::WriteFile(hPipe.getHandle(), command + totalWritten, commandLen - totalWritten, &bytesWritten, &writeOv)) {
+            const DWORD err = ::GetLastError();
+            if (err != ERROR_IO_PENDING) {
+                throw std::system_error(err, std::system_category(),
+                    "WireGuardController::getAmneziaWGStatus - WriteFile failed");
+            }
+            if (!::GetOverlappedResultEx(hPipe.getHandle(), &writeOv, &bytesWritten, kPipeIoTimeoutMs, FALSE)) {
+                const DWORD ovErr = ::GetLastError();
+                ::CancelIoEx(hPipe.getHandle(), &writeOv);
+                DWORD unused = 0;
+                ::GetOverlappedResult(hPipe.getHandle(), &writeOv, &unused, TRUE);
+                throw std::system_error(ovErr == WAIT_TIMEOUT ? ERROR_TIMEOUT : ovErr, std::system_category(),
+                    "WireGuardController::getAmneziaWGStatus - WriteFile timed out or failed");
+            }
+        }
+        totalWritten += bytesWritten;
     }
 
     char buffer[4096];
     std::string response;
+    const ULONGLONG deadline = ::GetTickCount64() + kPipeIoTimeoutMs;
 
     // The pipe is byte-mode, so a large reply (e.g. big I1-I5 packets) arrives over several reads. The reply is only
     // complete once its terminating blank line arrives; the pipe closing before then fails the read below.
     size_t terminator = std::string::npos;
     while (terminator == std::string::npos) {
-        // TODO: JDRM need to ruminate on if the thread could block here and prevent us from stopping the service.
-        DWORD bytesRead = 0;
-        if (!::ReadFile(hPipe.getHandle(), buffer, sizeof(buffer), &bytesRead, NULL)) {
-            throw std::system_error(::GetLastError(), std::system_category(), "WireGuardController::getAmneziaWGStatus - ReadFile failed");
+        const ULONGLONG now = ::GetTickCount64();
+        if (now >= deadline) {
+            throw std::system_error(ERROR_TIMEOUT, std::system_category(),
+                "WireGuardController::getAmneziaWGStatus - timed out waiting for UAPI response");
         }
+        const DWORD remainingMs = static_cast<DWORD>(deadline - now);
+
+        OVERLAPPED readOv = {};
+        readOv.hEvent = ioEvent.getHandle();
+        ::ResetEvent(ioEvent.getHandle());
+
+        DWORD bytesRead = 0;
+        if (!::ReadFile(hPipe.getHandle(), buffer, sizeof(buffer), &bytesRead, &readOv)) {
+            const DWORD err = ::GetLastError();
+            if (err != ERROR_IO_PENDING) {
+                throw std::system_error(err, std::system_category(),
+                    "WireGuardController::getAmneziaWGStatus - ReadFile failed");
+            }
+            if (!::GetOverlappedResultEx(hPipe.getHandle(), &readOv, &bytesRead, remainingMs, FALSE)) {
+                const DWORD ovErr = ::GetLastError();
+                ::CancelIoEx(hPipe.getHandle(), &readOv);
+                DWORD unused = 0;
+                ::GetOverlappedResult(hPipe.getHandle(), &readOv, &unused, TRUE);
+                throw std::system_error(ovErr == WAIT_TIMEOUT ? ERROR_TIMEOUT : ovErr, std::system_category(),
+                    "WireGuardController::getAmneziaWGStatus - ReadFile timed out or failed");
+            }
+        }
+        if (bytesRead == 0) {
+            throw std::system_error(ERROR_HANDLE_EOF, std::system_category(),
+                "WireGuardController::getAmneziaWGStatus - unexpected EOF on UAPI pipe");
+        }
+        if (response.size() + bytesRead > kMaxResponseBytes) {
+            throw std::system_error(ERROR_INSUFFICIENT_BUFFER, std::system_category(),
+                "WireGuardController::getAmneziaWGStatus - UAPI response exceeded maximum size");
+        }
+
         const size_t searchFrom = response.empty() ? 0 : response.size() - 1;
         response.append(buffer, bytesRead);
         terminator = response.find("\n\n", searchFrom);

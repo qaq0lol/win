@@ -1,11 +1,16 @@
 #include "customconfiglocationsmodel.h"
 
+#include <algorithm>
+#include <limits>
+
 #include <QFile>
 #include <QTextStream>
+#include <wsnet/WSNetCancelableCallback.h>
 
 #include "customconfiglocationinfo.h"
 #include "engine/customconfigs/ovpncustomconfig.h"
 #include "engine/customconfigs/wireguardcustomconfig.h"
+#include "engine/networkdetectionmanager/inetworkdetectionmanager.h"
 #include "utils/log/categories.h"
 #include "utils/networkingvalidation.h"
 #include "utils/ws_assert.h"
@@ -15,9 +20,71 @@ namespace locationsmodel {
 using namespace wsnet;
 
 CustomConfigLocationsModel::CustomConfigLocationsModel(QObject *parent, IConnectStateController *stateController, INetworkDetectionManager *networkDetectionManager) : QObject(parent),
-    pingManager_(this, stateController, networkDetectionManager, "pingStorageCustomConfigs")
+    pingManager_(this, stateController, networkDetectionManager, "pingStorageCustomConfigs"),
+    lifetimeGuard_(std::make_shared<bool>(true))
 {
     connect(&pingManager_, &PingManager::pingInfoChanged, this, &CustomConfigLocationsModel::onPingInfoChanged);
+    if (networkDetectionManager) {
+        connect(networkDetectionManager, &INetworkDetectionManager::onlineStateChanged, this, &CustomConfigLocationsModel::onOnlineStateChanged);
+    }
+}
+
+CustomConfigLocationsModel::~CustomConfigLocationsModel()
+{
+    lifetimeGuard_.reset();
+    cancelAllDnsRequests();
+}
+
+void CustomConfigLocationsModel::cancelAllDnsRequests()
+{
+    for (auto it = inFlightDnsRequests_.begin(); it != inFlightDnsRequests_.end(); ++it) {
+        if (it.value()) {
+            it.value()->cancel();
+        }
+    }
+    inFlightDnsRequests_.clear();
+    manualResolveHostnames_.clear();
+}
+
+void CustomConfigLocationsModel::startDnsLookup(const QString &hostname, bool isManual)
+{
+    if (isManual) {
+        manualResolveHostnames_.insert(hostname);
+    }
+
+    if (inFlightDnsRequests_.contains(hostname)) {
+        return;
+    }
+
+    for (CustomConfigWithPingInfo &config : pingInfos_) {
+        for (RemoteItem &ri : config.remotes) {
+            if (ri.isHostname && ri.ipOrHostname.ip == hostname) {
+                ri.isResolving = true;
+                ri.isResolved = false;
+                ri.isResolveFailed = false;
+            }
+        }
+    }
+
+    std::weak_ptr<bool> guard = lifetimeGuard_;
+    auto callback = [this, guard](std::uint64_t requestId, const std::string &resolvedHostname, std::shared_ptr<WSNetDnsRequestResult> result) {
+        Q_UNUSED(requestId);
+        if (guard.expired()) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, guard, resolvedHostname, result] { // NOLINT: false positive for memory leak
+            if (guard.expired()) {
+                return;
+            }
+            onDnsRequestFinished(QString::fromStdString(resolvedHostname), result);
+        }, Qt::QueuedConnection);
+    };
+
+    // Custom configs may legitimately point at v6-only or dual-stack hostnames. Ask for
+    // both families so we can surface a clear warning when only IPv6 is returned; the
+    // VPN data path is still IPv4-only — see onDnsRequestFinished().
+    auto handle = WSNet::instance()->dnsResolver()->lookup(hostname.toStdString(), 0, IpFamily::kBoth, callback);
+    inFlightDnsRequests_.insert(hostname, handle);
 }
 
 void CustomConfigLocationsModel::setCustomConfigs(const QVector<QSharedPointer<const customconfigs::ICustomConfig> > &customConfigs)
@@ -26,7 +93,9 @@ void CustomConfigLocationsModel::setCustomConfigs(const QVector<QSharedPointer<c
     // todo: check if configs actually changed
     // todo: dns-resolver cache
 
-    QStringList hostnamesForResolve;
+    cancelAllDnsRequests();
+
+    QSet<QString> hostnamesForResolve;
     // fill pingInfos_ array
     pingInfos_.clear();
     for (const auto &config : customConfigs)
@@ -58,7 +127,7 @@ void CustomConfigLocationsModel::setCustomConfigs(const QVector<QSharedPointer<c
             }
             else
             {
-                hostnamesForResolve << hostname;
+                hostnamesForResolve.insert(hostname);
             }
 
             cc.remotes << ri;
@@ -69,32 +138,22 @@ void CustomConfigLocationsModel::setCustomConfigs(const QVector<QSharedPointer<c
 
     generateLocationsUpdated();
 
-    auto callback = [this] (std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
-    {
-        QMetaObject::invokeMethod(this, [this, hostname, result] { // NOLINT: false positive for memory leak
-            onDnsRequestFinished(QString::fromStdString(hostname), result);
-        });
-
-    };
-
     if (hostnamesForResolve.isEmpty())
     {
         startPingAndWhitelistIps();
     }
     else
     {
-        for (const QString &hostname : hostnamesForResolve)
+        for (const QString &hostname : std::as_const(hostnamesForResolve))
         {
-            // Custom configs may legitimately point at v6-only or dual-stack hostnames. Ask for
-            // both families so we can surface a clear warning when only IPv6 is returned; the
-            // VPN data path is still IPv4-only — see onDnsRequestFinished().
-            WSNet::instance()->dnsResolver()->lookup(hostname.toStdString(), 0, IpFamily::kBoth, callback);
+            startDnsLookup(hostname, false);
         }
     }
 }
 
 void CustomConfigLocationsModel::clear()
 {
+    cancelAllDnsRequests();
     pingInfos_.clear();
     pingManager_.clearIps();
     QSharedPointer<types::Location> empty(new types::Location());
@@ -103,18 +162,16 @@ void CustomConfigLocationsModel::clear()
 
 void CustomConfigLocationsModel::rePingAll()
 {
+    QSet<QString> hostnamesToResolve;
     for (CustomConfigWithPingInfo &config : pingInfos_) {
         for (RemoteItem &ri : config.remotes) {
-            if (ri.isHostname && (!ri.isResolved || ri.ips.isEmpty())) {
-                ri.isResolved = false;
-                auto callback = [this](std::uint64_t requestId, const std::string &hostname, std::shared_ptr<wsnet::WSNetDnsRequestResult> result) {
-                    QMetaObject::invokeMethod(this, [this, hostname, result] {
-                        onDnsRequestFinished(QString::fromStdString(hostname), result);
-                    });
-                };
-                WSNet::instance()->dnsResolver()->lookup(ri.ipOrHostname.ip.toStdString(), 0, wsnet::IpFamily::kBoth, callback);
+            if (ri.isHostname && (!ri.isResolved || ri.isResolveFailed || ri.ips.isEmpty()) && !ri.isResolving) {
+                hostnamesToResolve.insert(ri.ipOrHostname.ip);
             }
         }
+    }
+    for (const QString &hostname : std::as_const(hostnamesToResolve)) {
+        startDnsLookup(hostname, true);
     }
     pingManager_.rePingAll();
 }
@@ -126,26 +183,45 @@ void CustomConfigLocationsModel::rePingLocation(const LocationID &locationId)
     }
     for (CustomConfigWithPingInfo &config : pingInfos_) {
         if (LocationID::createCustomConfigLocationId(config.customConfig->filename()) == locationId) {
+            QSet<QString> hostnamesToResolve;
             for (RemoteItem &ri : config.remotes) {
                 if (!ri.isHostname) {
                     pingManager_.rePingIp(ri.ipOrHostname.ip);
-                } else if (ri.isResolved && !ri.ips.isEmpty()) {
+                } else if (ri.isResolved && !ri.isResolveFailed && !ri.ips.isEmpty()) {
                     for (const IpItem &ipItem : ri.ips) {
                         pingManager_.rePingIp(ipItem.ip);
                     }
+                } else if (!ri.isResolving) {
+                    // Hostname is not yet resolved or previous resolution failed / had no IPs: re-trigger DNS lookup
+                    hostnamesToResolve.insert(ri.ipOrHostname.ip);
                 } else {
-                    // Hostname is not yet resolved or previous resolution had no IPs: re-trigger DNS lookup
-                    ri.isResolved = false;
-                    auto callback = [this](std::uint64_t requestId, const std::string &hostname, std::shared_ptr<wsnet::WSNetDnsRequestResult> result) {
-                        QMetaObject::invokeMethod(this, [this, hostname, result] {
-                            onDnsRequestFinished(QString::fromStdString(hostname), result);
-                        });
-                    };
-                    WSNet::instance()->dnsResolver()->lookup(ri.ipOrHostname.ip.toStdString(), 0, wsnet::IpFamily::kBoth, callback);
+                    manualResolveHostnames_.insert(ri.ipOrHostname.ip);
                 }
+            }
+            for (const QString &hostname : std::as_const(hostnamesToResolve)) {
+                startDnsLookup(hostname, true);
             }
             break;
         }
+    }
+}
+
+void CustomConfigLocationsModel::onOnlineStateChanged(bool isOnline)
+{
+    if (!isOnline) {
+        return;
+    }
+
+    QSet<QString> hostnamesToRetry;
+    for (const CustomConfigWithPingInfo &config : std::as_const(pingInfos_)) {
+        for (const RemoteItem &ri : config.remotes) {
+            if (ri.isHostname && (!ri.isResolved || ri.isResolveFailed) && !ri.isResolving) {
+                hostnamesToRetry.insert(ri.ipOrHostname.ip);
+            }
+        }
+    }
+    for (const QString &hostname : std::as_const(hostnamesToRetry)) {
+        startDnsLookup(hostname, false);
     }
 }
 
@@ -178,18 +254,24 @@ void CustomConfigLocationsModel::onPingInfoChanged(const QString &ip, int timems
 
 void CustomConfigLocationsModel::onDnsRequestFinished(const QString &hostname, std::shared_ptr<wsnet::WSNetDnsRequestResult> result)
 {
+    inFlightDnsRequests_.remove(hostname);
+    const bool wasManual = manualResolveHostnames_.remove(hostname);
+
     // We request kBoth (see setCustomConfigs) so v6-only hostnames don't silently look like a
     // DNS failure. The VPN data path is still IPv4-only today, so keep only v4 results here and
     // log a clear warning when only IPv6 came back — that's the actionable signal for users
     // pointing custom configs at v6-only endpoints.
     QStringList ipv4Strings;
     QStringList ipv6Strings;
-    for (const auto &ip : result->ips()) {
-        const QString qip = QString::fromStdString(ip);
-        if (NetworkingValidation::isIpv4(qip)) {
-            ipv4Strings << qip;
-        } else if (NetworkingValidation::isIpv6(qip)) {
-            ipv6Strings << qip;
+    const bool dnsSucceeded = (result && result->error()->isSuccess());
+    if (dnsSucceeded) {
+        for (const auto &ip : result->ips()) {
+            const QString qip = QString::fromStdString(ip);
+            if (NetworkingValidation::isIpv4(qip)) {
+                ipv4Strings << qip;
+            } else if (NetworkingValidation::isIpv6(qip)) {
+                ipv6Strings << qip;
+            }
         }
     }
 
@@ -203,14 +285,18 @@ void CustomConfigLocationsModel::onDnsRequestFinished(const QString &hostname, s
                           << ipv6Strings.join("; ");
     }
 
+    const bool resolveFailed = !dnsSucceeded || ipv4Strings.isEmpty();
     bool anyResolved = false;
     for (auto it = pingInfos_.begin(); it != pingInfos_.end(); ++it)
     {
+        bool matchedConfig = false;
         for (auto remoteIt = it->remotes.begin(); remoteIt != it->remotes.end(); ++remoteIt)
         {
             if (remoteIt->isHostname && remoteIt->ipOrHostname.ip == hostname)
             {
+                remoteIt->isResolving = false;
                 remoteIt->isResolved = true;
+                remoteIt->isResolveFailed = resolveFailed;
                 remoteIt->ips.clear();
 
                 for (const QString &ip : ipv4Strings)
@@ -221,14 +307,22 @@ void CustomConfigLocationsModel::onDnsRequestFinished(const QString &hostname, s
                     remoteIt->ips << ipItem;
                     anyResolved = true;
                 }
-
-                emit locationPingTimeChanged(LocationID::createCustomConfigLocationId(it->customConfig->filename()), it->getPing());
+                matchedConfig = true;
             }
+        }
+        if (matchedConfig) {
+            emit locationPingTimeChanged(LocationID::createCustomConfigLocationId(it->customConfig->filename()), it->getPing());
         }
     }
     if (isAllResolved() || anyResolved)
     {
         startPingAndWhitelistIps();
+    }
+    if (wasManual && !ipv4Strings.isEmpty())
+    {
+        for (const QString &ip : std::as_const(ipv4Strings)) {
+            pingManager_.rePingIp(ip);
+        }
     }
 }
 
@@ -320,40 +414,63 @@ void CustomConfigLocationsModel::generateLocationsUpdated()
 
 PingTime CustomConfigLocationsModel::CustomConfigWithPingInfo::getPing() const
 {
-    // return first not failed ping
+    int minValidPing = std::numeric_limits<int>::max();
+    bool hasValidPing = false;
+    bool hasNoPingInfo = false;
+    bool hasFailedPing = false;
+
     for (const RemoteItem &ri : remotes)
     {
         if (!ri.isHostname)
         {
-            if (ri.ipOrHostname.pingTime != PingTime::PING_FAILED)
-            {
-                return ri.ipOrHostname.pingTime;
+            const int p = ri.ipOrHostname.pingTime.toInt();
+            if (p >= 0) {
+                hasValidPing = true;
+                minValidPing = std::min(minValidPing, p);
+            } else if (p == PingTime::NO_PING_INFO) {
+                hasNoPingInfo = true;
+            } else {
+                hasFailedPing = true;
             }
         }
         else
         {
-            if (ri.isResolved)
-            {
+            if (!ri.isResolved) {
+                hasNoPingInfo = true;
+            } else if (ri.ips.isEmpty()) {
+                hasFailedPing = true;
+            } else {
                 for (const IpItem &ipItem : ri.ips)
                 {
-                    if (ipItem.pingTime != PingTime::PING_FAILED)
-                    {
-                        return ipItem.pingTime;
+                    const int p = ipItem.pingTime.toInt();
+                    if (p >= 0) {
+                        hasValidPing = true;
+                        minValidPing = std::min(minValidPing, p);
+                    } else if (p == PingTime::NO_PING_INFO) {
+                        hasNoPingInfo = true;
+                    } else {
+                        hasFailedPing = true;
                     }
                 }
-            }
-            else
-            {
-                return PingTime::NO_PING_INFO;
             }
         }
     }
 
-    return PingTime::PING_FAILED;
+    if (hasValidPing) {
+        return PingTime(minValidPing);
+    }
+    if (hasNoPingInfo) {
+        return PingTime::NO_PING_INFO;
+    }
+    if (hasFailedPing) {
+        return PingTime::PING_FAILED;
+    }
+    return PingTime::NO_PING_INFO;
 }
 
 bool CustomConfigLocationsModel::CustomConfigWithPingInfo::setPingTime(const QString &ip, PingTime pingTime)
 {
+    bool updated = false;
     for (auto it = remotes.begin(); it != remotes.end(); ++it)
     {
         if (!it->isHostname)
@@ -361,7 +478,7 @@ bool CustomConfigLocationsModel::CustomConfigWithPingInfo::setPingTime(const QSt
             if (it->ipOrHostname.ip == ip)
             {
                 it->ipOrHostname.pingTime = pingTime;
-                return true;
+                updated = true;
             }
         }
         else
@@ -371,12 +488,12 @@ bool CustomConfigLocationsModel::CustomConfigWithPingInfo::setPingTime(const QSt
                 if (ipIt->ip == ip)
                 {
                     ipIt->pingTime = pingTime;
-                    return true;
+                    updated = true;
                 }
             }
         }
     }
-    return false;
+    return updated;
 }
 
 } //namespace locationsmodel

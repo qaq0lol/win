@@ -1,7 +1,9 @@
 #include "ws_branding.h"
 #include "helperbackend_win.h"
 #include <QCoreApplication>
+#include <QDir>
 #include <QMutexLocker>
+#include <vector>
 #include "../../../../helper/common/helper_commands.h"
 #include "utils/executable_signature/executable_signature.h"
 #include "utils/log/categories.h"
@@ -12,6 +14,75 @@
 
 //  the program to connect to the helper socket without starting the service (uncomment for debug purpose)
 //  #define DEBUG_DONT_USE_SERVICE
+
+namespace {
+
+bool verifyHelperServerProcess(HANDLE hPipe)
+{
+    ULONG serverPid = 0;
+    if (!::GetNamedPipeServerProcessId(hPipe, &serverPid) || serverPid == 0) {
+        qCCritical(LOG_IPC) << "GetNamedPipeServerProcessId failed:" << ::GetLastError();
+        return false;
+    }
+
+    wsl::Win32Handle serverProcess(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, serverPid));
+    if (!serverProcess.isValid()) {
+        qCCritical(LOG_IPC) << "OpenProcess failed for helper server pid" << serverPid << ":" << ::GetLastError();
+        return false;
+    }
+
+    wsl::Win32Handle serverToken;
+    if (!::OpenProcessToken(serverProcess.getHandle(), TOKEN_QUERY, serverToken.data())) {
+        qCCritical(LOG_IPC) << "OpenProcessToken failed for helper server pid" << serverPid << ":" << ::GetLastError();
+        return false;
+    }
+
+    DWORD tokenInfoLen = 0;
+    ::GetTokenInformation(serverToken.getHandle(), TokenUser, nullptr, 0, &tokenInfoLen);
+    if (tokenInfoLen == 0) {
+        qCCritical(LOG_IPC) << "GetTokenInformation(size) failed for helper server pid" << serverPid << ":" << ::GetLastError();
+        return false;
+    }
+
+    std::vector<BYTE> tokenInfoBuf(tokenInfoLen);
+    if (!::GetTokenInformation(serverToken.getHandle(), TokenUser, tokenInfoBuf.data(), tokenInfoLen, &tokenInfoLen)) {
+        qCCritical(LOG_IPC) << "GetTokenInformation failed for helper server pid" << serverPid << ":" << ::GetLastError();
+        return false;
+    }
+
+    BYTE localSystemSid[SECURITY_MAX_SID_SIZE] = {};
+    DWORD localSystemSidSize = sizeof(localSystemSid);
+    if (!::CreateWellKnownSid(WinLocalSystemSid, nullptr, localSystemSid, &localSystemSidSize)) {
+        qCCritical(LOG_IPC) << "CreateWellKnownSid(WinLocalSystemSid) failed:" << ::GetLastError();
+        return false;
+    }
+
+    const auto *tokenUser = reinterpret_cast<const TOKEN_USER *>(tokenInfoBuf.data());
+    if (!::EqualSid(tokenUser->User.Sid, localSystemSid)) {
+        qCCritical(LOG_IPC) << "Helper pipe server pid" << serverPid << "is not running as LocalSystem (S-1-5-18)";
+        return false;
+    }
+
+#if !defined(WINDSCRIBE_DEV_MODE)
+    wchar_t imagePath[MAX_PATH] = {};
+    DWORD imagePathLen = MAX_PATH;
+    if (!::QueryFullProcessImageNameW(serverProcess.getHandle(), 0, imagePath, &imagePathLen) || imagePathLen == 0) {
+        qCCritical(LOG_IPC) << "QueryFullProcessImageNameW failed for helper server pid" << serverPid << ":" << ::GetLastError();
+        return false;
+    }
+
+    const std::wstring expectedPath = QDir::toNativeSeparators(
+        QCoreApplication::applicationDirPath() + "/" WS_APP_IDENTIFIER "Service.exe").toStdWString();
+    if (_wcsicmp(imagePath, expectedPath.c_str()) != 0) {
+        qCCritical(LOG_IPC) << "Helper pipe server image path mismatch:" << QString::fromWCharArray(imagePath);
+        return false;
+    }
+#endif
+
+    return true;
+}
+
+} // namespace
 
 HelperBackend_win::HelperBackend_win(QObject *parent) : IHelperBackend(parent)
 {
@@ -203,18 +274,24 @@ bool HelperBackend_win::connectToHelper()
     }
 
     if (!helperPipe_.isValid()) {
-        HANDLE hPipe = ::CreateFileW(SERVICE_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+        const DWORD pipeFlags = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
+        HANDLE hPipe = ::CreateFileW(SERVICE_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, pipeFlags, 0);
         if (hPipe == INVALID_HANDLE_VALUE) {
             if (::WaitNamedPipe(SERVICE_PIPE_NAME, MAX_WAIT_TIME_FOR_PIPE) == FALSE) {
                 qCCritical(LOG_IPC) << "Wait for helper pipe to become available failed:" << ::GetLastError();
                 return false;
             }
 
-            hPipe = ::CreateFileW(SERVICE_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+            hPipe = ::CreateFileW(SERVICE_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, pipeFlags, 0);
             if (hPipe == INVALID_HANDLE_VALUE) {
                 qCCritical(LOG_IPC) << "Failed to connect to the helper pipe:" << ::GetLastError();
                 return false;
             }
+        }
+
+        if (!verifyHelperServerProcess(hPipe)) {
+            ::CloseHandle(hPipe);
+            return false;
         }
 
         helperPipe_.setHandle(hPipe);

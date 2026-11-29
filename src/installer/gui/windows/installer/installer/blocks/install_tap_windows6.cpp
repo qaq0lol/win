@@ -20,18 +20,24 @@ InstallTapWindows6::InstallTapWindows6(double weight) : IInstallBlock(weight, L"
 int InstallTapWindows6::executeStep()
 {
     const QString installPath = QString::fromStdWString(Settings::instance().getPath());
-    const QString program = QString("\"%1\\devcon.exe\"").arg(installPath);
+    const QString program = QString("%1\\devcon.exe").arg(installPath);
     const QString infFile = "tapwindows6\\OemVista.inf";
 
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.setWorkingDirectory(installPath);
     process.start(program, QStringList() << "dp_add" << infFile);
-    process.waitForFinished();
+    if (!process.waitForFinished(60000)) {
+        spdlog::error(L"InstallTapWindows6: devcon.exe failed or timed out ({})", static_cast<int>(process.error()));
+        process.kill();
+        process.waitForFinished(5000);
+        return -wsl::ERROR_OTHER;
+    }
     QByteArray appOutput = process.readAll();
 
-    if (process.exitCode() != 0) {
-        spdlog::error(L"InstallTapWindows6: devcon.exe returned exit code {}", process.exitCode());
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        spdlog::error(L"InstallTapWindows6: devcon.exe exited abnormally (status={}, exitCode={})",
+                      static_cast<int>(process.exitStatus()), process.exitCode());
         spdlog::info("InstallTapWindows6: devcon.exe output ({})", appOutput.constData());
         return -wsl::ERROR_OTHER;
     }

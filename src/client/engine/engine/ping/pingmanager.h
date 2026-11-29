@@ -1,5 +1,9 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+#include <memory>
+
 #include <QObject>
 #include <QTimer>
 #include <QDateTime>
@@ -10,6 +14,7 @@
 #include "engine/connectstatecontroller/iconnectstatecontroller.h"
 #include "engine/networkdetectionmanager/inetworkdetectionmanager.h"
 #include "pingstorage.h"
+#include "types/locationid.h"
 
 struct PingIpInfo
 {
@@ -28,12 +33,18 @@ class PingManager : public QObject
 public:
     explicit PingManager(QObject *parent, IConnectStateController *stateController, INetworkDetectionManager *networkDetectionManager,
                          const QString &storageSettingName);
+    ~PingManager() override;
 
     void updateIps(const QVector<PingIpInfo> &ips);
     void clearIps();
 
     void rePingAll();
     void rePingIp(const QString &ip);
+
+    void setPaused(bool isPaused);
+    bool isPaused() const { return isPaused_; }
+    static void setBlockedByFirewall(bool isBlocked);
+    static bool isBlockedByFirewall();
 
     bool isAllNodesHaveCurIteration() const;
     PingTime getPing(const QString &ip) const;
@@ -44,12 +55,16 @@ signals:
 
 private slots:
     void onPingTimer();
+    void onConnectStateChanged(CONNECT_STATE state, DISCONNECT_REASON reason, ConnectError err, const QString &errorDetail, const LocationID &location);
 
 private:
     static constexpr int PING_TIMER_INTERVAL = 1000;
     static constexpr int MAX_FAILED_PING_IN_ROW = 3;
     static constexpr int MIN_DELAY_FOR_FAILED_IN_ROW_PINGS = 1;
     static constexpr int NEXT_PERIOD_SECS = 2*60*60*24;   //  How many secs to wait until the next ping (48 hours)
+    static constexpr int MAX_CONCURRENT_PINGS = 16;
+
+    static std::atomic<bool> s_isBlockedByFirewall_;
 
     IConnectStateController* const connectStateController_;
     INetworkDetectionManager* const networkDetectionManager_;
@@ -101,11 +116,17 @@ private:
     QTimer pingTimer_;
     bool isLogPings_;
     bool isUseIcmpPings_;
+    bool isPaused_ = false;
+    bool hasPendingIps_ = false;
+    std::uint64_t iterationId_ = 0;
+    std::shared_ptr<bool> lifetimeGuard_;
 
     // IPs to update when in disconnected state
     QVector<PingIpInfo> pendingIps_;
 
-    void onPingFinished(const std::string &ip, bool isSuccess, std::int32_t timeMs, bool isFromDisconnectedVpnState);
+    bool isBlocked() const;
+    void issuePing(PingIpState &pni);
+    void onPingFinished(const std::string &ip, bool isSuccess, std::int32_t timeMs, bool isFromDisconnectedVpnState, std::uint64_t iterId);
 
     // Process location updates when disconnected
     void processLocationUpdate(const QVector<PingIpInfo> &ips);

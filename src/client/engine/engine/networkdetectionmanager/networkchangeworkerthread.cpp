@@ -75,26 +75,46 @@ void NetworkChangeWorkerThread::run()
     // multiple times during a network change event.  Introduce a small delay to minimize
     // the number of times we emit the networkChanged signal.
     DWORD dwTimeout = INFINITE;
+    bool addrPending = false;
+    bool routePending = false;
 
     while (true)
     {
-        DWORD ret = NotifyAddrChange(&hand1, &overlap1);
-        if (ret != ERROR_IO_PENDING) {
-            break;
+        if (!addrPending) {
+            ZeroMemory(&overlap1, sizeof(overlap1));
+            overlap1.hEvent = hEvents[1];
+            DWORD ret = NotifyAddrChange(&hand1, &overlap1);
+            if (ret != ERROR_IO_PENDING) {
+                break;
+            }
+            addrPending = true;
         }
 
-        ret = NotifyRouteChange(&hand2, &overlap2);
-        if (ret != ERROR_IO_PENDING) {
-            break;
+        if (!routePending) {
+            ZeroMemory(&overlap2, sizeof(overlap2));
+            overlap2.hEvent = hEvents[2];
+            DWORD ret = NotifyRouteChange(&hand2, &overlap2);
+            if (ret != ERROR_IO_PENDING) {
+                break;
+            }
+            routePending = true;
         }
 
-        ret = WaitForMultipleObjects(4, hEvents, FALSE, dwTimeout);
+        DWORD ret = WaitForMultipleObjects(4, hEvents, FALSE, dwTimeout);
         if (ret == WAIT_TIMEOUT)
         {
             dwTimeout = INFINITE;
             emit networkChanged();
         }
-        else if ((ret >= WAIT_OBJECT_0 + 1) && (ret <= WAIT_OBJECT_0 + 3)) {
+        else if (ret == WAIT_OBJECT_0 + 1) {
+            addrPending = false;
+            dwTimeout = 250;
+        }
+        else if (ret == WAIT_OBJECT_0 + 2) {
+            routePending = false;
+            dwTimeout = 250;
+        }
+        else if (ret == WAIT_OBJECT_0 + 3) {
             dwTimeout = 250;
         }
         else {
@@ -106,11 +126,11 @@ void NetworkChangeWorkerThread::run()
         CancelMibChangeNotify2(ipInterfaceChangeCallbackHandle);
     }
 
-    if (hand1 != NULL) {
+    if (addrPending && hand1 != NULL) {
         CancelIPChangeNotify(&overlap1);
     }
 
-    if (hand2 != NULL) {
+    if (routePending && hand2 != NULL) {
         CancelIPChangeNotify(&overlap2);
     }
 

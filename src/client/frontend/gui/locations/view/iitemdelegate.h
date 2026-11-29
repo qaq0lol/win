@@ -9,12 +9,15 @@ namespace gui_locations {
 class ItemStyleOption : public QStyleOption
 {
 public:
-    explicit ItemStyleOption(QObject *object, const QRect &rc, double selectedOpacity, double expandedProgress, bool isShowLocationLoad, bool isShowCountryFlagForCity, int hoverClickableId = -1) :
+    explicit ItemStyleOption(QObject *object, const QRect &rc, double selectedOpacity, double expandedProgress,
+                             bool isShowLocationLoad, bool isShowCountryFlagForCity, int hoverClickableId = -1,
+                             bool isDisconnected = true) :
         selectedOpacity_(selectedOpacity),
         expandedProgress_(expandedProgress),
         isShowLocationLoad_(isShowLocationLoad),
         isShowCountryFlagForCity_(isShowCountryFlagForCity),
-        hoverClickableId_(hoverClickableId)
+        hoverClickableId_(hoverClickableId),
+        isDisconnected_(isDisconnected)
     {
         styleObject = object;
         rect = rc;
@@ -47,12 +50,23 @@ public:
         return hoverClickableId_;
     }
 
+    bool isDisconnected() const
+    {
+        return isDisconnected_;
+    }
+
+    void setIsDisconnected(bool isDisconnected)
+    {
+        isDisconnected_ = isDisconnected;
+    }
+
 private:
     double selectedOpacity_;
     double expandedProgress_;
     bool isShowLocationLoad_;
     bool isShowCountryFlagForCity_;
     int hoverClickableId_;
+    bool isDisconnected_;
 };
 
 class IItemCacheData
@@ -81,5 +95,3 @@ public:
 };
 
 } // namespace gui_locations
-
-

@@ -9,6 +9,7 @@ import platform
 import os
 import shutil
 import stat
+import sys
 import time
 
 import yaml
@@ -109,7 +110,10 @@ def RemoveDirectory(directory):
         try:
             # shutil.rmtree cannot remove read-only files/folders on Windows.  An 'access denied'
             # error occurs when it tries to do so.
-            shutil.rmtree(udirectory, onerror=remove_readonly_handler)
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(udirectory, onexc=remove_readonly_handler)
+            else:
+                shutil.rmtree(udirectory, onerror=remove_readonly_handler)
             return True
         except EnvironmentError as e:
             last_error = e

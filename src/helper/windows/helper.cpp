@@ -180,11 +180,9 @@ bool Helper::createClientPipe()
 
 void Helper::processClientRequests()
 {
-#if !defined(WINDSCRIBE_DEV_MODE)
     if (!Utils::verifyAppProcessPath(clientPipe_.getHandle())) {
         return;
     }
-#endif
 
     // The service runs as SYSTEM, so the advanced parameters file is in the connected user's app data folder.
     // Resolved per connection: a different user may connect next, and the check is cached until then.

@@ -35,7 +35,7 @@ private:
     types::Location location_;
     int load_;
     int lowestPing_;
-    bool bNeedRecalcInternalValue_;
+    bool bNeedRecalcInternalValue_ = false;
 
     bool is10gbps_;  // is10gbps makes sense only for the best location
     QString nickname_;  // makes sense only for best location
@@ -49,4 +49,3 @@ private:
 
 
 } //namespace gui_locations
-

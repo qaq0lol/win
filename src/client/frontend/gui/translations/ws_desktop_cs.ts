@@ -291,6 +291,14 @@
         <source>Add</source>
         <translation>Přidat</translation>
     </message>
+    <message>
+        <source>Refresh Latency (Ping all locations)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ping unavailable while connected</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>GuiLocations::StaticIPDeviceInfo</name>
@@ -2828,6 +2836,10 @@ Pokud přeinstalace nepomůže, obraťte se na podporu Windscribe a požádejte 
     <message>
         <source>Unknown Config Error</source>
         <translation>Neznámá chyba konfigurace</translation>
+    </message>
+    <message>
+        <source>Click to test ping</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

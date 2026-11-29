@@ -3,6 +3,7 @@
 #include <QCursor>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QHideEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegion>
@@ -20,11 +21,13 @@ ExpandableItemsWidget::ExpandableItemsWidget(QWidget *parent, QAbstractItemModel
   , itemHeight_(0)
   , isShowLocationLoad_(false)
   , isShowCountryFlagForCity_(false)
+  , isDisconnected_(true)
   , model_(nullptr)
   , expandableItemDelegate_(nullptr)
   , nonexpandableItemDelegate_(nullptr)
   , bMousePressed_(false)
   , mousePressedClickableId_(-1)
+  , lastDragHoverClickableId_(-1)
 {
     setMouseTracking(true);
     setModel(model);
@@ -64,6 +67,10 @@ void ExpandableItemsWidget::setModel(QAbstractItemModel *model)
         debugAssertCheckInternalData();
     });
 
+    connect(model_, &QAbstractItemModel::rowsAboutToBeRemoved, [this](const QModelIndex & /*parent*/, int /*first*/, int /*last*/) {
+        clearSelectionAndTooltips();
+    });
+
     connect(model_, &QAbstractItemModel::rowsRemoved, [this](const QModelIndex &parent, int first, int last) {
         removeCacheDataForInvalidIndexes();
         removeInvalidExpandedIndexes();
@@ -87,14 +94,36 @@ void ExpandableItemsWidget::setModel(QAbstractItemModel *model)
             return;
         }
         WS_ASSERT(topLeft.parent() == bottomRight.parent());
-        // update cache data
-        for (int i = topLeft.row(); i <= bottomRight.row(); ++i) {
-            QPersistentModelIndex mi = model_->index(i, 0, topLeft.parent());
-            WS_ASSERT(mi.isValid());
-            WS_ASSERT(itemsCacheData_.contains(mi));
-            delegateForItem(mi)->updateCacheData(mi, itemsCacheData_[mi].get());
+        bool needsCacheUpdate = roles.isEmpty();
+        if (!needsCacheUpdate) {
+            for (int role : roles) {
+                if (role == Qt::DisplayRole ||
+                    role == kName ||
+                    role == kNick ||
+                    role == kDisplayNickname ||
+                    role == kStaticIp ||
+                    role == kPinnedIp ||
+                    role == kIs10Gbps ||
+                    role == kLocationId) {
+                    needsCacheUpdate = true;
+                    break;
+                }
+            }
+        }
+        if (needsCacheUpdate) {
+            // update cache data
+            for (int i = topLeft.row(); i <= bottomRight.row(); ++i) {
+                QPersistentModelIndex mi = model_->index(i, 0, topLeft.parent());
+                WS_ASSERT(mi.isValid());
+                WS_ASSERT(itemsCacheData_.contains(mi));
+                delegateForItem(mi)->updateCacheData(mi, itemsCacheData_[mi].get());
+            }
         }
         update();
+    });
+
+    connect(model_, &QAbstractItemModel::layoutAboutToBeChanged, [this]() {
+        clearSelectionAndTooltips();
     });
 
     connect(model_, &QAbstractItemModel::layoutChanged, [this]() {
@@ -138,11 +167,20 @@ void ExpandableItemsWidget::setShowLocationLoad(bool isShowLocationLoad)
     update();
 }
 
+void ExpandableItemsWidget::setIsDisconnected(bool isDisconnected)
+{
+    if (isDisconnected_ != isDisconnected) {
+        isDisconnected_ = isDisconnected;
+        update();
+    }
+}
+
 void ExpandableItemsWidget::updateSelectedItemByCursorPos()
 {
     QPoint localCursorPos = mapFromGlobal(QCursor::pos());
     QPersistentModelIndex sel = detectSelectedItem(localCursorPos, &selectedIndRect_);
-    if (sel != selectedInd_)
+    bool selectionChanged = (sel != selectedInd_);
+    if (selectionChanged)
     {
         // close tooltips for prev selected item
         if (selectedInd_.isValid()) {
@@ -152,20 +190,20 @@ void ExpandableItemsWidget::updateSelectedItemByCursorPos()
         selectedInd_ = sel;
     }
 
-    // update cursor
     if (selectedInd_.isValid()) {
-        if (selectedInd_.isValid() && delegateForItem(selectedInd_)->isForbiddenCursor(selectedInd_)) {
+        ItemStyleOption opt(this, selectedIndRect_, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_, -1, isDisconnected_);
+        int tooltipId = delegateForItem(selectedInd_)->isInTooltipArea(opt, selectedInd_, localCursorPos, itemsCacheData_[selectedInd_].get());
+
+        // update cursor
+        if (delegateForItem(selectedInd_)->isForbiddenCursor(selectedInd_) ||
+            (!isDisconnected_ && tooltipId == (int)TooltipRect::kPingTime)) {
             cursorUpdateHelper_->setForbiddenCursor();
         } else {
             cursorUpdateHelper_->setPointingHandCursor();
         }
         update();
-    }
 
-    // update tooltips
-    if (selectedInd_.isValid()) {
-        ItemStyleOption opt(this, selectedIndRect_, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_);
-        int tooltipId = delegateForItem(selectedInd_)->isInTooltipArea(opt, selectedInd_, localCursorPos, itemsCacheData_[selectedInd_].get());
+        // update tooltips
         if (tooltipId == (int)TooltipRect::kNone) {
             closeAndClearAllActiveTooltips(selectedInd_);
         } else {
@@ -185,38 +223,50 @@ void ExpandableItemsWidget::updateSelectedItemByCursorPos()
                 hoveringToolTips_.insert(tooltipId);
             }
         }
+    } else {
+        cursorUpdateHelper_->setArrowCursor();
+        if (selectionChanged) {
+            update();
+        }
     }
 }
 
 int ExpandableItemsWidget::selectItemByOffs(int offs)
 {
+    QVector<ItemRect> items = getItemRects();
+    if (items.isEmpty()) {
+        return 0;
+    }
+
     // if no selected item, then select first one
     if (!selectedInd_.isValid()) {
-        if (items_.count() > 0) {
-            selectedInd_ = items_[0];
-            update();
-        }
-    } else {
-        QVector<ItemRect> items = getItemRects();
-        auto it = std::find_if(items.begin(), items.end(), [this](const ItemRect &item) { return item.modelIndex == selectedInd_;});
-        if (it == items.end()) {
-            WS_ASSERT(false);
-            return 0;
+        selectedInd_ = items[0].modelIndex;
+        if (selectedInd_.isValid() && delegateForItem(selectedInd_)->isForbiddenCursor(selectedInd_)) {
+            cursorUpdateHelper_->setForbiddenCursor();
         } else {
-            int newSelectedItemInd = it - items.begin()  + offs;
-            newSelectedItemInd = qMin(newSelectedItemInd, items.count() - 1);
-            newSelectedItemInd = qMax(newSelectedItemInd, 0);
-            selectedInd_ = items[newSelectedItemInd].modelIndex;
-            if (selectedInd_.isValid() && delegateForItem(selectedInd_)->isForbiddenCursor(selectedInd_)) {
-                cursorUpdateHelper_->setForbiddenCursor();
-            } else {
-                cursorUpdateHelper_->setPointingHandCursor();
-            }
-            update();
-            return newSelectedItemInd * itemHeight_;
+            cursorUpdateHelper_->setPointingHandCursor();
         }
+        update();
+        return items[0].rc.top();
     }
-    return 0;
+
+    auto it = std::find_if(items.begin(), items.end(), [this](const ItemRect &item) { return item.modelIndex == selectedInd_;});
+    int newSelectedItemInd = 0;
+    if (it == items.end()) {
+        newSelectedItemInd = (offs < 0) ? (items.count() - 1) : 0;
+    } else {
+        newSelectedItemInd = static_cast<int>(it - items.begin()) + offs;
+        newSelectedItemInd = qBound(0, newSelectedItemInd, static_cast<int>(items.count()) - 1);
+    }
+
+    selectedInd_ = items[newSelectedItemInd].modelIndex;
+    if (selectedInd_.isValid() && delegateForItem(selectedInd_)->isForbiddenCursor(selectedInd_)) {
+        cursorUpdateHelper_->setForbiddenCursor();
+    } else {
+        cursorUpdateHelper_->setPointingHandCursor();
+    }
+    update();
+    return items[newSelectedItemInd].rc.top();
 }
 
 void ExpandableItemsWidget::expandAll()
@@ -282,10 +332,12 @@ void ExpandableItemsWidget::paintEvent(QPaintEvent *event)
     for (const auto &item : std::as_const(items)) {
         IItemDelegate *delegate = delegateForItem(item.modelIndex);
         double expandedProgress;
-        if (item.modelIndex == expandingItem_)
-            expandedProgress = (double)expandingCurrentHeight_ / (double)expandingAnimation_.endValue().toInt();
-        else
+        if (item.modelIndex == expandingItem_) {
+            int endVal = expandingAnimation_.endValue().toInt();
+            expandedProgress = (endVal > 0) ? (double)expandingCurrentHeight_ / (double)endVal : 0.0;
+        } else {
             expandedProgress = item.isExpanded ? 1.0 : 0.0;
+        }
 
         if (item.rc.intersects(event->rect())) {
             QRect fullItemRect(item.rc.left(), item.rc.top(), item.rc.width(), itemHeight_);
@@ -293,11 +345,11 @@ void ExpandableItemsWidget::paintEvent(QPaintEvent *event)
             // Determine which clickable area is being hovered
             int hoverClickableId = -1;
             if (item.modelIndex == selectedInd_) {
-                ItemStyleOption tempOpt(this, fullItemRect, 1.0, expandedProgress, isShowLocationLoad_, isShowCountryFlagForCity_);
+                ItemStyleOption tempOpt(this, fullItemRect, 1.0, expandedProgress, isShowLocationLoad_, isShowCountryFlagForCity_, -1, isDisconnected_);
                 hoverClickableId = delegate->isInClickableArea(tempOpt, item.modelIndex, localCursorPos);
             }
 
-            ItemStyleOption opt(this, fullItemRect, item.modelIndex == selectedInd_ ? 1.0 : 0.0, expandedProgress, isShowLocationLoad_, isShowCountryFlagForCity_, hoverClickableId);
+            ItemStyleOption opt(this, fullItemRect, item.modelIndex == selectedInd_ ? 1.0 : 0.0, expandedProgress, isShowLocationLoad_, isShowCountryFlagForCity_, hoverClickableId, isDisconnected_);
             if (bMousePressed_ && item.modelIndex == mousePressedItem_) {
                 opt.state |= QStyle::State_Sunken;
             }
@@ -309,7 +361,17 @@ void ExpandableItemsWidget::paintEvent(QPaintEvent *event)
 void ExpandableItemsWidget::mouseMoveEvent(QMouseEvent *event)
 {
     if (bMousePressed_) {
-        update();
+        int curHoverClickableId = -1;
+        QRect rcItem;
+        QPersistentModelIndex hoverItem = detectSelectedItem(event->pos(), &rcItem);
+        if (hoverItem.isValid() && hoverItem == mousePressedItem_) {
+            ItemStyleOption opt(this, rcItem, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_, -1, isDisconnected_);
+            curHoverClickableId = delegateForItem(hoverItem)->isInClickableArea(opt, hoverItem, event->pos());
+        }
+        if (curHoverClickableId != lastDragHoverClickableId_) {
+            lastDragHoverClickableId_ = curHoverClickableId;
+            update();
+        }
         QWidget::mouseMoveEvent(event);
         return;
     }
@@ -324,8 +386,9 @@ void ExpandableItemsWidget::mousePressEvent(QMouseEvent *event)
         QRect rcItem;
         mousePressedItem_ = detectSelectedItem(event->pos(), &rcItem);
         if (mousePressedItem_.isValid()) {
-            ItemStyleOption opt(this, rcItem, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_);
+            ItemStyleOption opt(this, rcItem, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_, -1, isDisconnected_);
             mousePressedClickableId_ = delegateForItem(mousePressedItem_)->isInClickableArea(opt, mousePressedItem_, event->pos());
+            lastDragHoverClickableId_ = mousePressedClickableId_;
 
             if (isExpandableItem(mousePressedItem_) && model_->rowCount(mousePressedItem_) > 0) {
                 expandItem(mousePressedItem_);
@@ -357,7 +420,7 @@ void ExpandableItemsWidget::mouseReleaseEvent(QMouseEvent *event)
             else    // non expandable item
             {
                 // todo city click
-                ItemStyleOption opt(this, rcItem, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_);
+                ItemStyleOption opt(this, rcItem, 1.0, 0, isShowLocationLoad_, isShowCountryFlagForCity_, -1, isDisconnected_);
                 int clickableId = delegateForItem(mousePressedItem_)->isInClickableArea(opt, mousePressedItem_, event->pos());
                 if (clickableId != -1 && clickableId == mousePressedClickableId_)
                 {
@@ -382,6 +445,7 @@ void ExpandableItemsWidget::mouseReleaseEvent(QMouseEvent *event)
         }
         bMousePressed_ = false;
         mousePressedClickableId_ = -1;
+        lastDragHoverClickableId_ = -1;
         mouseMoveEvent(event);  // detect selected item
         update();
     }
@@ -399,6 +463,15 @@ void ExpandableItemsWidget::leaveEvent(QEvent *event)
     }
 
     QWidget::leaveEvent(event);
+}
+
+void ExpandableItemsWidget::hideEvent(QHideEvent *event)
+{
+    clearSelectionAndTooltips();
+    bMousePressed_ = false;
+    mousePressedClickableId_ = -1;
+    lastDragHoverClickableId_ = -1;
+    QWidget::hideEvent(event);
 }
 
 void ExpandableItemsWidget::onExpandingAnimationValueChanged(const QVariant &value)
@@ -422,7 +495,7 @@ void ExpandableItemsWidget::onExpandingAnimationFinished()
 void ExpandableItemsWidget::resetItemsList()
 {
     stopExpandingAnimation();
-    selectedInd_ = QModelIndex();
+    clearSelectionAndTooltips();
 
     items_.clear();
     itemsCacheData_.clear();
@@ -591,11 +664,22 @@ void ExpandableItemsWidget::setupExpandingAnimation(QAbstractAnimation::Directio
 
 void ExpandableItemsWidget::closeAndClearAllActiveTooltips(const QPersistentModelIndex &modelIndex)
 {
-    WS_ASSERT(modelIndex.isValid());
-    for (auto id : std::as_const(hoveringToolTips_)) {
-        delegateForItem(modelIndex)->tooltipLeaveEvent(id);
+    if (modelIndex.isValid()) {
+        for (auto id : std::as_const(hoveringToolTips_)) {
+            delegateForItem(modelIndex)->tooltipLeaveEvent(id);
+        }
     }
     hoveringToolTips_.clear();
+}
+
+void ExpandableItemsWidget::clearSelectionAndTooltips()
+{
+    if (selectedInd_.isValid()) {
+        closeAndClearAllActiveTooltips(selectedInd_);
+        selectedInd_ = QPersistentModelIndex();
+    } else {
+        hoveringToolTips_.clear();
+    }
 }
 
 void ExpandableItemsWidget::removeInvalidExpandedIndexes()

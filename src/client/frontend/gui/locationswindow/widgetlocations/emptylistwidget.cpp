@@ -1,6 +1,8 @@
 #include "emptylistwidget.h"
 
+#include <QFontMetrics>
 #include <QPainter>
+#include <QResizeEvent>
 
 #include "graphicresources/fontmanager.h"
 #include "graphicresources/imageresourcessvg.h"
@@ -21,6 +23,8 @@ void EmptyListWidget::setText(const QString &text, int width)
 {
     text_ = text;
     textWidth_ = width;
+    updateTextHeight();
+    updateButtonPos();
     update();
 }
 
@@ -35,13 +39,16 @@ void EmptyListWidget::setButton(const QString &buttonText)
     if (buttonText.isEmpty()) {
         delete button_;
         button_ = nullptr;
+    } else if (button_ != nullptr) {
+        button_->setText(buttonText);
+        updateButtonPos();
     } else {
-        WS_ASSERT(button_ == nullptr);
         button_ = new CommonWidgets::TextButtonWidget(buttonText, this);
         button_->setFont(FontDescr(15, QFont::DemiBold));
-        connect(button_, &CommonWidgets::TextButtonWidget::clicked, [this]() {
+        connect(button_, &CommonWidgets::TextButtonWidget::clicked, this, [this]() {
             emit clicked();
         });
+        updateButtonPos();
         button_->show();
     }
     update();
@@ -49,8 +56,19 @@ void EmptyListWidget::setButton(const QString &buttonText)
 
 void EmptyListWidget::updateScaling()
 {
+    updateTextHeight();
+    if (button_) {
+        button_->setFont(FontDescr(15, QFont::DemiBold));
+    }
     updateButtonPos();
     update();
+}
+
+void EmptyListWidget::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    updateTextHeight();
+    updateButtonPos();
 }
 
 void EmptyListWidget::paintEvent(QPaintEvent *event)
@@ -65,28 +83,41 @@ void EmptyListWidget::paintEvent(QPaintEvent *event)
 
     if (!text_.isEmpty()) {
         painter.save();
-        QFont font = FontManager::instance().getFont(15,  QFont::Normal);
+        QFont font = FontManager::instance().getFont(15, QFont::Normal);
         painter.setFont(font);
         painter.setPen(Qt::white);
         painter.setOpacity(0.5);
-        QRect rc, rcb;
-        const int wide = textWidth_ ? (textWidth_ * G_SCALE) :
+        const int wide = textWidth_ ? static_cast<int>(textWidth_ * G_SCALE) :
             CommonGraphics::textWidth(text_, font);
-        rc.setRect((width() - wide) / 2, height() / 2 - textHeight_ / 2 - 16*G_SCALE + kNoButtonOffset,
-                   wide, height() );
-        painter.drawText(rc, Qt::AlignHCenter | Qt::TextWordWrap, text_, &rcb);
+        QRect rc((width() - wide) / 2, height() / 2 - textHeight_ / 2 - 16*G_SCALE + kNoButtonOffset,
+                 wide, height());
+        painter.drawText(rc, Qt::AlignHCenter | Qt::TextWordWrap, text_);
         painter.restore();
-        if (textHeight_ != rcb.height()) {
-            textHeight_ = rcb.height();
-            updateButtonPos();
-        }
     }
 
     if (!icon_.isEmpty()) {
         QSharedPointer<IndependentPixmap> pixmap = ImageResourcesSvg::instance().getIndependentPixmap(icon_);
-        const int iconY = height() / 2 - textHeight_ / 2 - 64*G_SCALE + kNoButtonOffset;
-        pixmap->draw(width() / 2 - 16*G_SCALE, iconY, &painter);
+        if (pixmap) {
+            const int iconY = height() / 2 - textHeight_ / 2 - 64*G_SCALE + kNoButtonOffset;
+            pixmap->draw(width() / 2 - 16*G_SCALE, iconY, &painter);
+        }
     }
+}
+
+void EmptyListWidget::updateTextHeight()
+{
+    if (text_.isEmpty()) {
+        textHeight_ = 0;
+        return;
+    }
+
+    QFont font = FontManager::instance().getFont(15, QFont::Normal);
+    const int wide = textWidth_ ? static_cast<int>(textWidth_ * G_SCALE) :
+        CommonGraphics::textWidth(text_, font);
+    QFontMetrics fm(font);
+    QRect rcb = fm.boundingRect(QRect(0, 0, wide, height() > 0 ? height() : 10000),
+                                Qt::AlignHCenter | Qt::TextWordWrap, text_);
+    textHeight_ = rcb.height();
 }
 
 void EmptyListWidget::updateButtonPos()
@@ -100,4 +131,4 @@ void EmptyListWidget::updateButtonPos()
     button_->setGeometry(xpos, ypos, sizeHint.width(), sizeHint.height());
 }
 
-} // namespace GuiLocation
+} // namespace GuiLocations

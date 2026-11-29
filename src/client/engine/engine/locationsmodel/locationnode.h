@@ -37,10 +37,9 @@ public:
     explicit ApiLocationNode(const QStringList &ips, const QString &hostname, int weight, const QString &wg_pubkey, bool isIpv6Support, int nodeId = 0)
         : hostname_(hostname), wg_pubkey_(wg_pubkey), weight_(weight), isIpv6Support_(isIpv6Support), nodeId_(nodeId)
     {
-        WS_ASSERT(ips.count() == 3);
-        ips_[0] = ips[0];
-        ips_[1] = ips[1];
-        ips_[2] = ips[2];
+        for (int i = 0; i < 3; ++i) {
+            ips_[i] = (i < ips.count()) ? ips[i] : QString();
+        }
     }
     virtual ~ApiLocationNode() {}
 

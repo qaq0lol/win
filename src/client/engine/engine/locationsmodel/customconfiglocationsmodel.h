@@ -1,7 +1,11 @@
 #pragma once
 
+#include <memory>
+
+#include <QHash>
 #include <QHostInfo>
 #include <QObject>
+#include <QSet>
 #include <wsnet/WSNet.h>
 #include "baselocationinfo.h"
 #include "engine/customconfigs/icustomconfig.h"
@@ -9,6 +13,10 @@
 #include "types/location.h"
 #include "types/locationid.h"
 #include "wsnet/WSNetDnsRequestResult.h"
+
+namespace wsnet {
+class WSNetCancelableCallback;
+}
 
 class INetworkDetectionManager;
 
@@ -21,6 +29,7 @@ class CustomConfigLocationsModel : public QObject
     Q_OBJECT
 public:
     explicit CustomConfigLocationsModel(QObject *parent, IConnectStateController *stateController, INetworkDetectionManager *networkDetectionManager);
+    ~CustomConfigLocationsModel() override;
 
     void setCustomConfigs(const QVector<QSharedPointer<const customconfigs::ICustomConfig>> &customConfigs);
     void clear();
@@ -37,9 +46,13 @@ signals:
 
 private slots:
     void onPingInfoChanged(const QString &ip, int timems);
+    void onOnlineStateChanged(bool isOnline);
 
 private:
     PingManager pingManager_;
+    std::shared_ptr<bool> lifetimeGuard_;
+    QHash<QString, std::shared_ptr<wsnet::WSNetCancelableCallback>> inFlightDnsRequests_;
+    QSet<QString> manualResolveHostnames_;
 
     struct IpItem
     {
@@ -54,9 +67,11 @@ private:
 
         // make sense only for hostname
         bool isResolved;
+        bool isResolving;
+        bool isResolveFailed;
         QVector<IpItem> ips;
 
-        RemoteItem() : isHostname(false), isResolved(false) {}
+        RemoteItem() : isHostname(false), isResolved(false), isResolving(false), isResolveFailed(false) {}
     };
 
     struct CustomConfigWithPingInfo
@@ -71,7 +86,8 @@ private:
 
     QVector<CustomConfigWithPingInfo> pingInfos_;
 
-
+    void cancelAllDnsRequests();
+    void startDnsLookup(const QString &hostname, bool isManual);
     bool isAllResolved() const;
     void startPingAndWhitelistIps();
     void generateLocationsUpdated();

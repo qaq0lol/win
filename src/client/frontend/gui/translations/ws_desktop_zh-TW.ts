@@ -291,6 +291,14 @@
         <source>Add</source>
         <translation>加</translation>
     </message>
+    <message>
+        <source>Refresh Latency (Ping all locations)</source>
+        <translation>重新整理延遲（測試所有節點）</translation>
+    </message>
+    <message>
+        <source>Ping unavailable while connected</source>
+        <translation>已連線時無法測速</translation>
+    </message>
 </context>
 <context>
     <name>GuiLocations::StaticIPDeviceInfo</name>
@@ -2828,6 +2836,10 @@ If the reinstall does not help, please contact Windscribe support for assistance
     <message>
         <source>Unknown Config Error</source>
         <translation>未知配置錯誤</translation>
+    </message>
+    <message>
+        <source>Click to test ping</source>
+        <translation>點擊測速</translation>
     </message>
 </context>
 <context>

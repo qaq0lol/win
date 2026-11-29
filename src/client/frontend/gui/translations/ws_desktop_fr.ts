@@ -291,6 +291,14 @@
         <source>Add</source>
         <translation>Ajouter</translation>
     </message>
+    <message>
+        <source>Refresh Latency (Ping all locations)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ping unavailable while connected</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>GuiLocations::StaticIPDeviceInfo</name>
@@ -2828,6 +2836,10 @@ Si la réinstallation ne résout pas le problème, veuillez contacter le support
     <message>
         <source>Unknown Config Error</source>
         <translation>Erreur de configuration inconnue</translation>
+    </message>
+    <message>
+        <source>Click to test ping</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

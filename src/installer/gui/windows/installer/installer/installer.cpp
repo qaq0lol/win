@@ -3,7 +3,7 @@
 #include <spdlog/spdlog.h>
 
 #include "settings.h"
-#include "ShellExecuteAsUser.h"
+#include "shellexecuteasuser.h"
 
 #include "blocks/files.h"
 #include "blocks/icons.h"
@@ -86,13 +86,18 @@ void Installer::executeBlocks()
         spdlog::info(L"Installing {} ...", block->getName());
 
         while (true) {
+            bool canceled = false;
             {
                 lock_guard<mutex> lock(mutex_);
                 if (isCanceled_) {
                     state_ = wsl::STATE_CANCELED;
                     progress_ = 0;
-                    return;
+                    canceled = true;
                 }
+            }
+            if (canceled) {
+                callback_();
+                return;
             }
 
             int progressOfBlock = block->executeStep();

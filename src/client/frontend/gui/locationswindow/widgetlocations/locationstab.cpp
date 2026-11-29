@@ -21,14 +21,17 @@ namespace GuiLocations {
 LocationsTab::LocationsTab(QWidget *parent, Preferences *preferences, gui_locations::LocationsModelManager *locationsModelManager) : QWidget(parent)
   , preferences_(preferences)
   , locationsModelManager_(locationsModelManager)
+  , curTab_(LOCATION_TAB_ALL_LOCATIONS)
+  , lastTab_(LOCATION_TAB_ALL_LOCATIONS)
   , countOfVisibleItemSlots_(7)
   , currentLocationListHeight_(0)
   , isRibbonVisible_(false)
   , showAllTabs_(true)
-  , curTab_(LOCATION_TAB_ALL_LOCATIONS)
   , isUnlimitedData_(true) // Assume true until told otherwise, so we make sure not to show the banner unless user is confirmed to be non-premium
   , isDisconnected_(true)
-
+  , refreshPingStateInitialized_(false)
+  , lastRefreshPingVisible_(false)
+  , lastRefreshPingDisconnected_(true)
 {
     connect(preferences_, &Preferences::appSkinChanged, this, &LocationsTab::onAppSkinChanged);
 
@@ -126,10 +129,6 @@ LocationsTab::LocationsTab(QWidget *parent, Preferences *preferences, gui_locati
     updateLocationWidgetsGeometry(LOCATION_ITEM_HEIGHT * countOfVisibleItemSlots_);
 
     connect(locationsModelManager, &gui_locations::LocationsModelManager::deviceNameChanged, this, &LocationsTab::onDeviceNameChanged);
-    connect(locationsModelManager->locationsModel(), &gui_locations::LocationsModel::dataChanged, this, [this]() {
-        updateRefreshPingButtonState();
-        update();
-    });
     updateCustomConfigsEmptyListVisibility();
 
     connect(&LanguageController::instance(), &LanguageController::languageChanged, this, &LocationsTab::onLanguageChanged);
@@ -156,7 +155,7 @@ void LocationsTab::paintEvent(QPaintEvent *event)
     int count = currentWidget ? currentWidget->locationsView()->count() : 0;
 
     QFont font = FontManager::instance().getFont(12, QFont::DemiBold);
-    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.96);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.96 * G_SCALE);
     painter.setFont(font);
 
     QString text;
@@ -186,8 +185,7 @@ void LocationsTab::paintEvent(QPaintEvent *event)
         int textWidth = fm.horizontalAdvance(text);
 
         int separatorX = baseX + textWidth + 8*G_SCALE;
-        QFontMetrics fontMetrics(font);
-        int textHeight = fontMetrics.height();
+        int textHeight = fm.height();
         int separatorY = baseY + (textHeight - 16*G_SCALE) / 2;
 
         painter.setOpacity(0.2);
@@ -235,6 +233,7 @@ void LocationsTab::onClickConfiguredLocations()
     widgetConfiguredLocations_->raise();
     updateRibbonVisibility();
     updateRefreshPingButtonState();
+    update();
 }
 
 void LocationsTab::onClickStaticIpsLocations()
@@ -249,6 +248,7 @@ void LocationsTab::onClickStaticIpsLocations()
     widgetStaticIpsLocations_->raise();
     updateRibbonVisibility();
     updateRefreshPingButtonState();
+    update();
 }
 
 void LocationsTab::onClickFavoriteLocations()
@@ -263,6 +263,7 @@ void LocationsTab::onClickFavoriteLocations()
     widgetFavoriteLocations_->raise();
     updateRibbonVisibility();
     updateRefreshPingButtonState();
+    update();
 }
 
 void LocationsTab::onClickSearchLocations()
@@ -319,46 +320,42 @@ void LocationsTab::updateLocationWidgetsGeometry(int newHeight, bool currentOnly
 {
     currentLocationListHeight_ = newHeight;
 
-    int topAreaHeight = headerHeight()*G_SCALE;
+    int topAreaHeight = headerHeight() * G_SCALE;
     int scaledHeight = qCeil(newHeight * G_SCALE);
     int scaledWidth = WINDOW_WIDTH * G_SCALE;
-    int ribbonHeight = 0;
-    if (isRibbonVisible_) {
-        if (curTab_ == LOCATION_TAB_ALL_LOCATIONS) {
-            ribbonHeight = 72*G_SCALE;
-        } else {
-            ribbonHeight = RIBBON_HEIGHT*G_SCALE;
-        }
-    }
-    int ribbonOffset = qCeil(COVER_LAST_ITEM_LINE*G_SCALE);
-    int alphaOffset = preferences_->appSkin() == APP_SKIN::APP_SKIN_ALPHA ? 16*G_SCALE : 0;
+
+    int allRibbonHeight = !isUnlimitedData_ ? 72 * G_SCALE : 0;
+    int staticIpRibbonHeight = !widgetStaticIpsLocations_->locationsView()->isEmptyList() ? RIBBON_HEIGHT * G_SCALE : 0;
+    int customConfigRibbonHeight = !configFooterInfo_->text().isEmpty() ? RIBBON_HEIGHT * G_SCALE : 0;
+
+    int upgradeBannerY = topAreaHeight + scaledHeight - 72 * G_SCALE + 4 * G_SCALE;
+    int footerRibbonY = topAreaHeight + scaledHeight - RIBBON_HEIGHT * G_SCALE;
 
     if (currentOnly) {
-        WidgetSwitcher *currentWidget = getCurrentWidget();
-        if (currentWidget) {
-            bool hasRibbon = (curTab_ != LOCATION_TAB_FAVORITE_LOCATIONS && curTab_ != LOCATION_TAB_SEARCH_LOCATIONS);
-            currentWidget->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - (hasRibbon ? ribbonHeight : 0));
-        }
-
         if (curTab_ == LOCATION_TAB_ALL_LOCATIONS) {
-            upgradeBanner_->setGeometry(8*G_SCALE, scaledHeight - 26*G_SCALE + alphaOffset, scaledWidth - 16*G_SCALE, 64*G_SCALE);
+            widgetAllLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - allRibbonHeight);
+            upgradeBanner_->setGeometry(8*G_SCALE, upgradeBannerY, scaledWidth - 16*G_SCALE, 64*G_SCALE);
         } else if (curTab_ == LOCATION_TAB_STATIC_IPS_LOCATIONS) {
-            staticIPDeviceInfo_->setGeometry(0, scaledHeight - ribbonOffset + alphaOffset, scaledWidth, ribbonHeight);
+            widgetStaticIpsLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - staticIpRibbonHeight);
+            staticIPDeviceInfo_->setGeometry(0, footerRibbonY, scaledWidth, RIBBON_HEIGHT * G_SCALE);
         } else if (curTab_ == LOCATION_TAB_CONFIGURED_LOCATIONS) {
-            configFooterInfo_->setGeometry(0, scaledHeight - ribbonOffset + alphaOffset, scaledWidth, ribbonHeight);
+            widgetConfiguredLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - customConfigRibbonHeight);
+            configFooterInfo_->setGeometry(0, footerRibbonY, scaledWidth, RIBBON_HEIGHT * G_SCALE);
+        } else if (curTab_ == LOCATION_TAB_FAVORITE_LOCATIONS) {
+            widgetFavoriteLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight);
+        } else if (curTab_ == LOCATION_TAB_SEARCH_LOCATIONS) {
+            widgetSearchLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight);
         }
     } else {
-        widgetAllLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - ribbonHeight);
+        widgetAllLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - allRibbonHeight);
         widgetFavoriteLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight);
-        widgetStaticIpsLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - ribbonHeight);
-        widgetConfiguredLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - ribbonHeight);
+        widgetStaticIpsLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - staticIpRibbonHeight);
+        widgetConfiguredLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight - customConfigRibbonHeight);
         widgetSearchLocations_->setGeometry(0, topAreaHeight, scaledWidth, scaledHeight);
 
-        staticIPDeviceInfo_->setGeometry(0, scaledHeight - ribbonOffset + alphaOffset, scaledWidth, ribbonHeight);
-        configFooterInfo_->setGeometry(0, scaledHeight - ribbonOffset + alphaOffset, scaledWidth, ribbonHeight);
-        upgradeBanner_->setGeometry(8*G_SCALE, scaledHeight - 26*G_SCALE + alphaOffset, scaledWidth - 16*G_SCALE, 64*G_SCALE);
-
-        updateScaling();
+        staticIPDeviceInfo_->setGeometry(0, footerRibbonY, scaledWidth, RIBBON_HEIGHT * G_SCALE);
+        configFooterInfo_->setGeometry(0, footerRibbonY, scaledWidth, RIBBON_HEIGHT * G_SCALE);
+        upgradeBanner_->setGeometry(8*G_SCALE, upgradeBannerY, scaledWidth - 16*G_SCALE, 64*G_SCALE);
     }
 }
 
@@ -369,6 +366,7 @@ void LocationsTab::updateScaling()
     widgetStaticIpsLocations_->updateScaling();
     widgetConfiguredLocations_->updateScaling();
     widgetSearchLocations_->updateScaling();
+    staticIPDeviceInfo_->updateScaling();
     configFooterInfo_->updateScaling();
     updateRefreshPingButtonGeometry();
     updateRefreshPingButtonState();
@@ -463,7 +461,6 @@ void LocationsTab::onAppSkinChanged(APP_SKIN s)
 {
     Q_UNUSED(s);
     updateRibbonVisibility();
-    updateLocationWidgetsGeometry(currentLocationListHeight_);
     updateRefreshPingButtonGeometry();
 }
 
@@ -498,9 +495,29 @@ void LocationsTab::onSearchFilterChanged(const QString &filter)
     locationsModelManager_->setFilterString(filter);
     if (filter.isEmpty()) {
         widgetSearchLocations_->locationsView()->collapseAll();
+        if (curTab_ == LOCATION_TAB_SEARCH_LOCATIONS) {
+            switch (lastTab_) {
+                case LOCATION_TAB_ALL_LOCATIONS:
+                    onClickAllLocations();
+                    break;
+                case LOCATION_TAB_CONFIGURED_LOCATIONS:
+                    onClickConfiguredLocations();
+                    break;
+                case LOCATION_TAB_STATIC_IPS_LOCATIONS:
+                    onClickStaticIpsLocations();
+                    break;
+                case LOCATION_TAB_FAVORITE_LOCATIONS:
+                    onClickFavoriteLocations();
+                    break;
+                default:
+                    onClickAllLocations();
+                    break;
+            }
+        }
     } else {
         // Switch to search tab when user starts typing
         if (curTab_ != LOCATION_TAB_SEARCH_LOCATIONS) {
+            lastTab_ = curTab_;
             curTab_ = LOCATION_TAB_SEARCH_LOCATIONS;
             widgetConfiguredLocations_->hide();
             widgetStaticIpsLocations_->hide();
@@ -520,7 +537,7 @@ void LocationsTab::onSearchFilterChanged(const QString &filter)
 void LocationsTab::onLocationsKeyPressed(QKeyEvent *event)
 {
     WidgetSwitcher *curWidget = getCurrentWidget();
-    if (curWidget) {
+    if (curWidget && !curWidget->locationsView()->isEmptyList()) {
         curWidget->locationsView()->handleKeyPressEvent(event);
     }
 }
@@ -537,7 +554,13 @@ void LocationsTab::setConnectState(CONNECT_STATE state)
     bool isDisconnected = (state == CONNECT_STATE_DISCONNECTED);
     if (isDisconnected_ != isDisconnected) {
         isDisconnected_ = isDisconnected;
+        widgetAllLocations_->locationsView()->setIsDisconnected(isDisconnected_);
+        widgetConfiguredLocations_->locationsView()->setIsDisconnected(isDisconnected_);
+        widgetStaticIpsLocations_->locationsView()->setIsDisconnected(isDisconnected_);
+        widgetFavoriteLocations_->locationsView()->setIsDisconnected(isDisconnected_);
+        widgetSearchLocations_->locationsView()->setIsDisconnected(isDisconnected_);
         updateRefreshPingButtonState();
+        update();
     }
 }
 
@@ -546,10 +569,13 @@ void LocationsTab::updateRefreshPingButtonGeometry()
     if (btnRefreshPing_) {
         btnRefreshPing_->updateSize();
         int baseY = preferences_->appSkin() == APP_SKIN::APP_SKIN_VAN_GOGH ? 14*G_SCALE : 34*G_SCALE;
-        int btnWidth = 24 * G_SCALE;
-        int btnHeight = 24 * G_SCALE;
-        int btnX = width() - btnWidth - 16 * G_SCALE;
-        btnRefreshPing_->setGeometry(btnX, baseY, btnWidth, btnHeight);
+        int areaSize = 24 * G_SCALE;
+        int areaX = width() - areaSize - 16 * G_SCALE;
+        int iconW = btnRefreshPing_->width();
+        int iconH = btnRefreshPing_->height();
+        int btnX = areaX + (areaSize - iconW) / 2;
+        int btnY = baseY + (areaSize - iconH) / 2;
+        btnRefreshPing_->setGeometry(btnX, btnY, iconW, iconH);
     }
 }
 
@@ -557,23 +583,36 @@ void LocationsTab::updateRefreshPingButtonState()
 {
     WidgetSwitcher *currentWidget = getCurrentWidget();
     int count = currentWidget ? currentWidget->locationsView()->count() : 0;
-    if (count == 0) {
-        btnRefreshPing_->hide();
-        TooltipController::instance().hideTooltip(TOOLTIP_ID_LOCATIONS_PING_TIME);
+    if (ExtraConfig::instance().getNoPings() || count == 0) {
+        if (!refreshPingStateInitialized_ || lastRefreshPingVisible_) {
+            btnRefreshPing_->hide();
+            TooltipController::instance().hideTooltip(TOOLTIP_ID_LOCATIONS_PING_TIME);
+        }
+        refreshPingStateInitialized_ = true;
+        lastRefreshPingVisible_ = false;
         return;
     }
 
-    btnRefreshPing_->show();
-
-    if (isDisconnected_) {
-        btnRefreshPing_->setUnhoverHoverOpacity(OPACITY_UNHOVER_ICON_STANDALONE, OPACITY_FULL);
-        btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? OPACITY_FULL : OPACITY_UNHOVER_ICON_STANDALONE);
-        btnRefreshPing_->setCursor(Qt::PointingHandCursor);
-    } else {
-        btnRefreshPing_->setUnhoverHoverOpacity(0.25, 0.4);
-        btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? 0.4 : 0.25);
-        btnRefreshPing_->setCursor(Qt::ForbiddenCursor);
+    bool stateChanged = !refreshPingStateInitialized_ || !lastRefreshPingVisible_ || (lastRefreshPingDisconnected_ != isDisconnected_);
+    if (!lastRefreshPingVisible_) {
+        btnRefreshPing_->show();
     }
+
+    if (stateChanged) {
+        if (isDisconnected_) {
+            btnRefreshPing_->setUnhoverHoverOpacity(OPACITY_UNHOVER_ICON_STANDALONE, OPACITY_FULL);
+            btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? OPACITY_FULL : OPACITY_UNHOVER_ICON_STANDALONE);
+            btnRefreshPing_->setCursor(Qt::PointingHandCursor);
+        } else {
+            btnRefreshPing_->setUnhoverHoverOpacity(0.25, 0.4);
+            btnRefreshPing_->animateOpacityChange(btnRefreshPing_->underMouse() ? 0.4 : 0.25);
+            btnRefreshPing_->setCursor(Qt::ForbiddenCursor);
+        }
+    }
+
+    refreshPingStateInitialized_ = true;
+    lastRefreshPingVisible_ = true;
+    lastRefreshPingDisconnected_ = isDisconnected_;
 }
 
 void LocationsTab::onRefreshPingHoverEnter()
@@ -607,6 +646,10 @@ void LocationsTab::onRefreshPingHoverLeave()
 void LocationsTab::onRefreshPingClicked()
 {
     if (isDisconnected_) {
+        if (refreshPingCooldownTimer_.isValid() && refreshPingCooldownTimer_.elapsed() < REFRESH_PING_COOLDOWN_MS) {
+            return;
+        }
+        refreshPingCooldownTimer_.start();
         emit rePingLocationsClicked();
     } else {
         onRefreshPingHoverEnter();

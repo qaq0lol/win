@@ -25,6 +25,7 @@
 #include "firewall/firewallexceptions.h"
 #include "getdeviceid.h"
 #include "locationsmodel/customconfiglocationinfo.h"
+#include "ping/pingmanager.h"
 #include "proxy/proxyservercontroller.h"
 #include "testvpntunnel.h"
 #include "types/global_consts.h"
@@ -1266,6 +1267,9 @@ void Engine::gotoCustomOvpnConfigModeImpl()
     api_responses::ServerList serverLocations(WSNet::instance()->apiResourcersManager()->serverLocations());
     api_responses::StaticIps staticIps(WSNet::instance()->apiResourcersManager()->staticIps());
     updateServerLocations(serverLocations, staticIps);
+    if (locationsModel_) {
+        locationsModel_->setCustomConfigLocations(customConfigs_->getConfigs());
+    }
     myIpManager_->getIP(1);
     doCheckUpdate();
     emit gotoCustomOvpnConfigModeFinished();
@@ -2411,9 +2415,9 @@ void Engine::syncRobert()
 void Engine::onCustomConfigsChanged()
 {
     qCDebug(LOG_BASIC) << "Custom configs changed";
-    api_responses::ServerList serverLocations(WSNet::instance()->apiResourcersManager()->serverLocations());
-    api_responses::StaticIps staticIps(WSNet::instance()->apiResourcersManager()->staticIps());
-    updateServerLocations(serverLocations, staticIps);
+    if (locationsModel_) {
+        locationsModel_->setCustomConfigLocations(customConfigs_->getConfigs());
+    }
 }
 
 void Engine::onLocationsModelWhitelistIpsChanged(const QStringList &ips)
@@ -2663,6 +2667,9 @@ void Engine::onApiResourcesManagerReadyForLogin(bool isLoginFromSavedSettings)
         qCWarning(LOG_BASIC) << "Engine::onApiResourcesManagerReadyForLogin: Port map is invalid:" << WSNet::instance()->apiResourcersManager()->portMap();
     }
 
+    if (locationsModel_ && customConfigs_) {
+        locationsModel_->setCustomConfigLocations(customConfigs_->getConfigs());
+    }
     emit loginFinished(portMap);
 }
 
@@ -2775,7 +2782,6 @@ void Engine::updateServerLocations(const api_responses::ServerList &serverLocati
     auto locations = serverLocations.locations();
     ApiUtils::mergeWindflixLocations(locations);
     locationsModel_->setApiLocations(locations, staticIps);
-    locationsModel_->setCustomConfigLocations(customConfigs_->getConfigs());
     // After the models, so the reconnect this may start builds its location info from the list that
     // just went in rather than from the one it is replacing.
     evacuateForceDisconnectedNode(serverLocations.forceDisconnectNodeIds());
@@ -2852,7 +2858,9 @@ void Engine::updateWsnetConnectivityState()
     // bridgeAPI request to kNoNetworkConnection instead of probing the failover endlessly (which would
     // also produce a misleading SSL error prompt). Must be re-evaluated whenever the real connectivity,
     // the connect state, or the firewall settings change.
-    const bool effectiveOnline = networkDetectionManager_->isOnline() && !isApiAccessBlockedByAlwaysOnPlusFirewall();
+    const bool isBlockedByAlwaysOnPlus = isApiAccessBlockedByAlwaysOnPlusFirewall();
+    PingManager::setBlockedByFirewall(isBlockedByAlwaysOnPlus);
+    const bool effectiveOnline = networkDetectionManager_->isOnline() && !isBlockedByAlwaysOnPlus;
     WSNet::instance()->setConnectivityState(effectiveOnline);
 }
 
@@ -3142,7 +3150,9 @@ void Engine::onConnectStateChanged(CONNECT_STATE state, DISCONNECT_REASON /*reas
     // for wsnet changes together with the connect state.
     updateWsnetConnectivityState();
 
-    WSNet::instance()->setIsConnectedToVpnState(state == CONNECT_STATE_CONNECTED);
+    // Treat CONNECTING and DISCONNECTING as not safely disconnected so WSNet does not
+    // misclassify in-flight pings as coming from a disconnected VPN state.
+    WSNet::instance()->setIsConnectedToVpnState(state != CONNECT_STATE_DISCONNECTED);
 }
 
 void Engine::updateProxySettings()

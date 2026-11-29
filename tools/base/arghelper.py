@@ -212,6 +212,33 @@ class ArgHelper:
         return self.host_is_arm64 and self.target_arm64
 
     def invalid_mode(self):
+        known_options = {
+            ArgHelper.OPTION_HELP,
+            ArgHelper.OPTION_CLEAN_ONLY,
+            ArgHelper.OPTION_DEBUG,
+            ArgHelper.OPTION_DEV_MODE,
+            ArgHelper.OPTION_NOTARIZE,
+            ArgHelper.OPTION_BUILD_APP,
+            ArgHelper.OPTION_SIGN_APP,
+            ArgHelper.OPTION_BUILD_INSTALLER,
+            ArgHelper.OPTION_SIGN_INSTALLER,
+            ArgHelper.OPTION_BUILD_BOOTSTRAP,
+            ArgHelper.OPTION_SIGN_BOOTSTRAP,
+            ArgHelper.OPTION_BUILD_TESTS,
+            ArgHelper.OPTION_STATIC_ANALYSIS,
+            ArgHelper.OPTION_CLEAN,
+            ArgHelper.OPTION_CI_MODE,
+            ArgHelper.OPTION_BUILD_SYMBOLS,
+            ArgHelper.OPTION_UPDATE_TRANSLATIONS,
+            ArgHelper.OPTION_BUILD_RPM,
+            ArgHelper.OPTION_BUILD_RPM_OPENSUSE,
+            ArgHelper.OPTION_BUILD_DEB,
+            ArgHelper.OPTION_TARGET_X86_64,
+            ArgHelper.OPTION_TARGET_ARM64,
+        }
+        for arg in self.args_only:
+            if arg not in known_options and not arg.startswith(ArgHelper.OPTION_INTEGRATION + "="):
+                return f"Unknown argument: {arg}"
         if self.mode_help:
             args = self.args_only[:]
             args.remove(ArgHelper.OPTION_HELP)
@@ -223,6 +250,11 @@ class ArgHelper:
                 args.remove(ArgHelper.OPTION_CLEAN_ONLY)
             if len(args) > 0:
                 return "Cannot use clean-only with any other argument"
+        if ArgHelper.OPTION_TARGET_X86_64 in self.args_only and ArgHelper.OPTION_TARGET_ARM64 in self.args_only:
+            return f"Cannot combine {ArgHelper.OPTION_TARGET_X86_64} and {ArgHelper.OPTION_TARGET_ARM64}"
+        if self.mode_dev and (self.mode_ci or self.mode_sign_app or self.mode_sign_installer or
+                              self.mode_sign_bootstrap or self.mode_notarize):
+            return "Cannot combine --dev-mode with --ci-mode, --sign-*, or --notarize"
         integration_file = os.path.join(ROOT_DIR, "cmake", "integrations", self.integration_value + ".cmake")
         if not os.path.isfile(integration_file):
             return f"Integration not found: {integration_file}"

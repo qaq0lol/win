@@ -67,7 +67,7 @@ bool ExecutableSignaturePrivate::verify(const std::wstring &exePath)
     }
 
     // Get Signer Information.
-    std::unique_ptr<unsigned char> signerInfoBuffer(new unsigned char[signerInfoSize]);
+    std::unique_ptr<unsigned char[]> signerInfoBuffer(new unsigned char[signerInfoSize]);
     result = CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, signerInfoBuffer.get(), &signerInfoSize);
     if (!result) {
         lastError_ << "CryptMsgGetParam failed: " << ::GetLastError();
@@ -138,7 +138,7 @@ bool ExecutableSignaturePrivate::checkCertificate(PCCERT_CONTEXT certContext)
         return false;
     }
 
-    std::unique_ptr<wchar_t> nameBuf(new wchar_t[nameLen]);
+    std::unique_ptr<wchar_t[]> nameBuf(new wchar_t[nameLen]);
     DWORD charCount = CertGetNameString(certContext, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, nameBuf.get(), nameLen);
     if (charCount <= 1) {
         lastError_ << "CertGetNameString failed";

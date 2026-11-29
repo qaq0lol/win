@@ -1,5 +1,8 @@
 #include "keepalivemanager.h"
 
+#include <algorithm>
+#include <wsnet/WSNetCancelableCallback.h>
+
 #include "engine/connectstatecontroller/iconnectstatecontroller.h"
 #include "utils/hardcodedsettings.h"
 #include "utils/utils.h"
@@ -7,19 +10,31 @@
 using namespace wsnet;
 
 KeepAliveManager::KeepAliveManager(QObject *parent, IConnectStateController *stateController) : QObject(parent),
-    isEnabled_(false), curConnectState_(CONNECT_STATE_DISCONNECTED)
+    isEnabled_(false), curConnectState_(CONNECT_STATE_DISCONNECTED),
+    lifetimeGuard_(std::make_shared<bool>(true))
 {
+    dnsRetryTimer_.setSingleShot(true);
     connect(stateController, &IConnectStateController::stateChanged, this, &KeepAliveManager::onConnectStateChanged);
     connect(&timer_, &QTimer::timeout, this, &KeepAliveManager::onTimer);
+    connect(&dnsRetryTimer_, &QTimer::timeout, this, &KeepAliveManager::doDnsRequest);
+}
+
+KeepAliveManager::~KeepAliveManager()
+{
+    lifetimeGuard_.reset();
+    stopAndCancelRequests();
 }
 
 void KeepAliveManager::setEnabled(bool isEnabled)
 {
     isEnabled_ = isEnabled;
-    if (curConnectState_ == CONNECT_STATE_CONNECTED && isEnabled_)
+    if (curConnectState_ == CONNECT_STATE_CONNECTED && isEnabled_) {
+        dnsRetryTimeoutMs_ = DNS_RETRY_INITIAL_TIMEOUT_MS;
+        dnsRetryTimer_.stop();
         doDnsRequest();
-    else
-        timer_.stop();
+    } else {
+        stopAndCancelRequests();
+    }
 }
 
 void KeepAliveManager::onConnectStateChanged(CONNECT_STATE state, DISCONNECT_REASON reason, ConnectError err, const QString &errorDetail, const LocationID &location)
@@ -30,34 +45,70 @@ void KeepAliveManager::onConnectStateChanged(CONNECT_STATE state, DISCONNECT_REA
     Q_UNUSED(location);
 
     curConnectState_ = state;
-    if (state == CONNECT_STATE_CONNECTED && isEnabled_)
+    if (state == CONNECT_STATE_CONNECTED && isEnabled_) {
+        dnsRetryTimeoutMs_ = DNS_RETRY_INITIAL_TIMEOUT_MS;
+        dnsRetryTimer_.stop();
         doDnsRequest();
-    else
-        timer_.stop();
+    } else {
+        stopAndCancelRequests();
+    }
+}
+
+void KeepAliveManager::stopAndCancelRequests()
+{
+    timer_.stop();
+    dnsRetryTimer_.stop();
+    dnsRetryTimeoutMs_ = DNS_RETRY_INITIAL_TIMEOUT_MS;
+    if (dnsRequest_) {
+        dnsRequest_->cancel();
+        dnsRequest_.reset();
+    }
 }
 
 void KeepAliveManager::onTimer()
 {
-    using namespace std::placeholders;
-
+    std::string targetIp;
     for (int i = 0; i < ips_.count(); ++i) {
         if (!ips_[i].bFailed_) {
-            WSNet::instance()->pingManager()->ping(ips_[i].ip_.toStdString(), std::string(), wsnet::PingType::kIcmp,
-                                                   std::bind(&KeepAliveManager::onPingFinished, this, _1, _2, _3, _4));
-            return;
+            targetIp = ips_[i].ip_.toStdString();
+            break;
         }
     }
     // if all failed then select random
-    if (ips_.count() > 0) {
+    if (targetIp.empty() && ips_.count() > 0) {
         int ind = Utils::generateIntegerRandom(0, ips_.count() - 1);
-        WSNet::instance()->pingManager()->ping(ips_[ind].ip_.toStdString(), std::string(), wsnet::PingType::kIcmp,
-                                               std::bind(&KeepAliveManager::onPingFinished, this, _1, _2, _3, _4));
+        targetIp = ips_[ind].ip_.toStdString();
     }
+    if (targetIp.empty()) {
+        return;
+    }
+
+    std::weak_ptr<bool> guard = lifetimeGuard_;
+    auto callback = [this, guard](const std::string &ip, bool isSuccess, std::int32_t timeMs, bool isFromDisconnectedVpnState) {
+        if (guard.expired()) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, guard, ip, isSuccess, timeMs, isFromDisconnectedVpnState] { // NOLINT: false positive for memory leak
+            if (guard.expired()) {
+                return;
+            }
+            onPingFinished(ip, isSuccess, timeMs, isFromDisconnectedVpnState);
+        }, Qt::QueuedConnection);
+    };
+
+    WSNet::instance()->pingManager()->ping(targetIp, std::string(), wsnet::PingType::kIcmp, callback);
 }
 
 void KeepAliveManager::onDnsRequestFinished(std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
 {
-    if (result->error()->isSuccess()) {
+    Q_UNUSED(requestId);
+    Q_UNUSED(hostname);
+
+    dnsRequest_.reset();
+
+    if (result && result->error()->isSuccess()) {
+        dnsRetryTimeoutMs_ = DNS_RETRY_INITIAL_TIMEOUT_MS;
+        dnsRetryTimer_.stop();
         ips_.clear();
         for (const auto &ip : result->ips()) {
             ips_ << IP_DESCR(QString::fromStdString(ip));
@@ -67,14 +118,15 @@ void KeepAliveManager::onDnsRequestFinished(std::uint64_t requestId, const std::
         }
     } else {
         if (curConnectState_ == CONNECT_STATE_CONNECTED && isEnabled_) {
-            doDnsRequest();
+            dnsRetryTimer_.start(dnsRetryTimeoutMs_);
+            dnsRetryTimeoutMs_ = std::min(dnsRetryTimeoutMs_ * 2, DNS_RETRY_MAX_TIMEOUT_MS);
         }
     }
 }
 
 void KeepAliveManager::onPingFinished(const std::string &ip, bool isSuccess, int32_t timeMs, bool isFromDisconnectedVpnState)
 {
-    Q_UNUSED(isSuccess);
+    Q_UNUSED(timeMs);
     Q_UNUSED(isFromDisconnectedVpnState);
 
     QString ipStr = QString::fromStdString(ip);
@@ -88,11 +140,22 @@ void KeepAliveManager::onPingFinished(const std::string &ip, bool isSuccess, int
 
 void KeepAliveManager::doDnsRequest()
 {
-    auto callback = [this] (std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result)
-    {
-        QMetaObject::invokeMethod(this, [this, requestId, hostname, result] { // NOLINT: false positive for memory leak
+    if (dnsRequest_) {
+        dnsRequest_->cancel();
+        dnsRequest_.reset();
+    }
+
+    std::weak_ptr<bool> guard = lifetimeGuard_;
+    auto callback = [this, guard](std::uint64_t requestId, const std::string &hostname, std::shared_ptr<WSNetDnsRequestResult> result) {
+        if (guard.expired()) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, guard, requestId, hostname, result] { // NOLINT: false positive for memory leak
+            if (guard.expired()) {
+                return;
+            }
             onDnsRequestFinished(requestId, hostname, result);
-        });
+        }, Qt::QueuedConnection);
     };
-    WSNet::instance()->dnsResolver()->lookup(HardcodedSettings::instance().windscribeServerUrl().toStdString(), 0, IpFamily::kIpv4, callback);
+    dnsRequest_ = WSNet::instance()->dnsResolver()->lookup(HardcodedSettings::instance().windscribeServerUrl().toStdString(), 0, IpFamily::kIpv4, callback);
 }

@@ -1,6 +1,7 @@
 #include "apilocationsmodel.h"
 
 #include <QFile>
+#include <QSet>
 #include <QTextStream>
 
 #include "mutablelocationinfo.h"
@@ -87,6 +88,8 @@ void ApiLocationsModel::rePingLocation(const LocationID &locationId)
     QString pingIp = getPingIpByLocationId(locationId);
     if (!pingIp.isEmpty()) {
         pingManager_.rePingIp(pingIp);
+    } else if (locationId.isBestLocation()) {
+        pingManager_.rePingAll();
     }
 }
 
@@ -99,15 +102,7 @@ QString ApiLocationsModel::getPingIpByLocationId(const LocationID &locationId) c
         } else if (bestLocation_.isValid()) {
             modifiedLocationId = bestLocation_.getId();
         } else {
-            // Fallback to first non-disabled city if bestLocation_ is not yet detected
-            for (const api_responses::Location &l : locations_) {
-                for (int i = 0; i < l.groupsCount(); ++i) {
-                    const api_responses::Group group = l.getGroup(i);
-                    if (!group.isDisabled() && !group.getPingIp().isEmpty()) {
-                        return group.getPingIp();
-                    }
-                }
-            }
+            return QString();
         }
     }
 
@@ -170,6 +165,20 @@ QSharedPointer<BaseLocationInfo> ApiLocationsModel::getMutableLocationInfoById(c
             modifiedLocationId = locationId.bestLocationToApiLocation();
         } else if (bestLocation_.isValid()) {
             modifiedLocationId = bestLocation_.getId();
+        } else {
+            // Fallback to first available city when bestLocation_ is not yet ready
+            for (const api_responses::Location &l : locations_) {
+                for (int i = 0; i < l.groupsCount(); ++i) {
+                    const api_responses::Group group = l.getGroup(i);
+                    if (!group.isDisabled()) {
+                        modifiedLocationId = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick());
+                        break;
+                    }
+                }
+                if (modifiedLocationId.isValid() && !modifiedLocationId.isBestLocation()) {
+                    break;
+                }
+            }
         }
     }
 
@@ -233,7 +242,6 @@ void ApiLocationsModel::onPingInfoChanged(const QString &ip, int timems)
             const api_responses::StaticIpDescr &sid = staticIps_.getIp(i);
             if (sid.getPingIp() == ip) {
                 emit locationPingTimeChanged(LocationID::createStaticIpsLocationId(sid.cityName, sid.staticIp), timems);
-                break;
             }
         }
     }
@@ -245,25 +253,53 @@ void ApiLocationsModel::detectBestLocation(bool isAllNodesInDisconnectedState)
     LocationID locationIdWithMinLatency;
     bool isPriorityBestLocation = false;
 
-    // Commented debug entry out as this method is potentially called every minute and we don't
-    // need to flood the log with this info.
-    // qCDebug(LOG_BEST_LOCATION) << "LocationsModel::detectBestLocation, isAllNodesInDisconnectedState=" << isAllNodesInDisconnectedState;
-
     int prevBestLocationLatency = INT_MAX;
+    bool isPrevBestPriority = false;
+
+    if (bestLocation_.isValid()) {
+        bool foundPrevBest = false;
+        for (const api_responses::Location &l : locations_) {
+            for (int i = 0; i < l.groupsCount(); ++i) {
+                const api_responses::Group group = l.getGroup(i);
+                if (group.isDisabled()) {
+                    continue;
+                }
+                LocationID lid = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick());
+                if (lid == bestLocation_.getId()) {
+                    int rawLatency = pingManager_.getPing(group.getPingIp()).toInt();
+                    if (rawLatency == PingTime::NO_PING_INFO) {
+                        prevBestLocationLatency = PingTime::LATENCY_STEP1;
+                    } else if (rawLatency == PingTime::PING_FAILED) {
+                        prevBestLocationLatency = PingTime::MAX_LATENCY_FOR_PING_FAILED;
+                    } else {
+                        prevBestLocationLatency = rawLatency;
+                        if (group.getLinkSpeed() >= 10000 && rawLatency <= 30) {
+                            isPrevBestPriority = true;
+                        }
+                    }
+                    foundPrevBest = true;
+                    break;
+                }
+            }
+            if (foundPrevBest) {
+                break;
+            }
+        }
+    }
 
     // #1040 YOLO: try to find a best location that is 'priority' (10gbps, not disabled, and latency < 30ms) first
     for (const api_responses::Location &l : locations_) {
         for (int i = 0; i < l.groupsCount(); ++i) {
             const api_responses::Group group = l.getGroup(i);
-            int latency = pingManager_.getPing(group.getPingIp()).toInt();
+            int rawLatency = pingManager_.getPing(group.getPingIp()).toInt();
 
-            if (group.isDisabled() || group.getLinkSpeed() < 10000 || latency == PingTime::NO_PING_INFO || latency == PingTime::PING_FAILED || latency > 30) {
+            if (group.isDisabled() || group.getLinkSpeed() < 10000 || rawLatency == PingTime::NO_PING_INFO || rawLatency == PingTime::PING_FAILED || rawLatency > 30) {
                 continue;
             }
 
-            if (latency < minLatency) {
-                minLatency = latency;
-                locationIdWithMinLatency = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick()) ;
+            if (rawLatency < minLatency) {
+                minLatency = rawLatency;
+                locationIdWithMinLatency = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick());
                 isPriorityBestLocation = true;
             }
         }
@@ -280,21 +316,17 @@ void ApiLocationsModel::detectBestLocation(bool isAllNodesInDisconnectedState)
                 }
 
                 LocationID lid = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick());
-                int latency = pingManager_.getPing(group.getPingIp()).toInt();
+                int rawLatency = pingManager_.getPing(group.getPingIp()).toInt();
+                if (rawLatency == PingTime::PING_FAILED) {
+                    continue;
+                }
 
                 // we assume a maximum ping time for three bars when no ping info
-                if (latency == PingTime::NO_PING_INFO) {
-                    latency = PingTime::LATENCY_STEP1;
-                } else if (latency == PingTime::PING_FAILED) {
-                    latency = PingTime::MAX_LATENCY_FOR_PING_FAILED;
-                }
+                int latency = (rawLatency == PingTime::NO_PING_INFO) ? PingTime::LATENCY_STEP1 : rawLatency;
 
-                if (bestLocation_.isValid() && lid == bestLocation_.getId()) {
-                    prevBestLocationLatency = latency;
-                }
-                if (latency != PingTime::PING_FAILED && latency < minLatency) {
+                if (latency < minLatency) {
                     minLatency = latency;
-                    locationIdWithMinLatency = LocationID::createApiLocationId(l.getId(), group.getCity(), group.getNick()) ;
+                    locationIdWithMinLatency = lid;
                 }
             }
         }
@@ -303,17 +335,9 @@ void ApiLocationsModel::detectBestLocation(bool isAllNodesInDisconnectedState)
     LocationID prevBestLocationId;
     if (bestLocation_.isValid()) {
         prevBestLocationId = bestLocation_.getId();
-        // Commented debug entry out as this method is potentially called every minute and we don't
-        // need to flood the log with this info.  We will log it if the location actually changes.
-        //qCDebug(LOG_BEST_LOCATION) << "prevBestLocationId=" << prevBestLocationId.getHashString() << "; prevBestLocationLatency=" << prevBestLocationLatency;
     }
 
-
     if (locationIdWithMinLatency.isValid()) { // new best location found
-        // Commented debug entry out as this method is potentially called every minute and we don't
-        // need to flood the log with this info.  We will log it if the location actually changes.
-        //qCDebug(LOG_BEST_LOCATION) << "Detected min latency=" << minLatency << "; id=" << locationIdWithMinLatency.getHashString();
-
         // check whether best location needs to be changed
         if (!bestLocation_.isValid()) {
             bestLocation_.set(locationIdWithMinLatency, true, isAllNodesInDisconnectedState);
@@ -322,8 +346,10 @@ void ApiLocationsModel::detectBestLocation(bool isAllNodesInDisconnectedState)
                 bestLocation_.set(locationIdWithMinLatency, true, isAllNodesInDisconnectedState);
             } else if (bestLocation_.isDetectedWithDisconnectedIps()) {
                 if (isAllNodesInDisconnectedState) {
-                    // check ping time changed more than 10% compared to prev best location, or we found a 10gbps location with latency < 30ms
-                    if ((double)minLatency < ((double)prevBestLocationLatency * 0.9) || isPriorityBestLocation) {
+                    // Check ping time changed more than 10% compared to prev best location, or we upgraded
+                    // from a non-priority location to a 10gbps priority location with latency <= 30ms.
+                    const bool upgradedToPriority = isPriorityBestLocation && !isPrevBestPriority;
+                    if ((double)minLatency < ((double)prevBestLocationLatency * 0.9) || upgradedToPriority) {
                         bestLocation_.set(locationIdWithMinLatency, true, isAllNodesInDisconnectedState);
                     }
                 }
@@ -394,11 +420,14 @@ BestAndAllLocations ApiLocationsModel::generateLocationsUpdated(const QVector<ap
             city.pingTimeMs = pingManager_.getPing(group.getPingIp());
             // If ping time does not exist, set it to previous ping, if it exists
             if (city.pingTimeMs == PingTime::NO_PING_INFO) {
-                city.pingTimeMs = getPrevPing(prevLocations, item.idNum, city.idNum);
-                pingManager_.setPing(group.getPingIp(), city.pingTimeMs);
+                PingTime prevPing = getPrevPing(prevLocations, item.idNum, city.idNum);
+                if (prevPing != PingTime::NO_PING_INFO) {
+                    city.pingTimeMs = prevPing;
+                    pingManager_.setPing(group.getPingIp(), city.pingTimeMs);
+                }
             }
             city.isDisabled = group.isDisabled();
-            city.is10Gbps = (group.getLinkSpeed() == 10000);
+            city.is10Gbps = (group.getLinkSpeed() >= 10000);
             city.isNoP2P = (group.getP2P() == 0);
             city.health = group.getNetLoad();
             item.cities << city;
@@ -482,16 +511,24 @@ void ApiLocationsModel::sendLocationsUpdated(const QVector<api_responses::Locati
 
 void ApiLocationsModel::whitelistIps()
 {
-    QStringList ips;
+    QSet<QString> uniqueIps;
     for (const api_responses::Location &l : locations_)
     {
         for (int i = 0; i < l.groupsCount(); ++i)
         {
-            ips << l.getGroup(i).getPingIp();
+            const QString pingIp = l.getGroup(i).getPingIp();
+            if (NetworkingValidation::isIp(pingIp)) {
+                uniqueIps.insert(pingIp);
+            }
         }
     }
-    ips << staticIps_.getAllPingIps();
-    emit whitelistIpsChanged(ips);
+    const QStringList staticPingIps = staticIps_.getAllPingIps();
+    for (const QString &pingIp : staticPingIps) {
+        if (NetworkingValidation::isIp(pingIp)) {
+            uniqueIps.insert(pingIp);
+        }
+    }
+    emit whitelistIpsChanged(uniqueIps.values());
 }
 
 bool ApiLocationsModel::isChanged(const QVector<api_responses::Location> &locations, const api_responses::StaticIps &staticIps)

@@ -41,7 +41,7 @@ def InstallDependency():
         raise iutl.InstallError(f"{dep_version_var} not defined.")
     temp_dir = iutl.PrepareTempDirectory(dep_name)
     archivename = f"{dep_name}-{dep_version_str}.zip"
-    webfilename = f"{DEP_URL}/{archivename}"
+    webfilename = f"{DEP_URL.rstrip('/')}/{archivename}"
     localfilename = os.path.join(temp_dir, archivename)
     msg.HeadPrint(f"Downloading: \"{archivename}\"")
     dep_checksum_var = dep_version_var.replace("VERSION_", "CHECKSUM_")

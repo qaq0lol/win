@@ -112,6 +112,7 @@ void LocationsModel::updateBestLocation(const LocationID &bestLocation)
     }
     LocationItem *liBestLocation = findAndCreateBestLocationItem(bestLocation);
     LocationID firstLocationId = locations_[0]->location().id;
+    bool bestLocationChanged = false;
     if (firstLocationId.isBestLocation()) {
         if (liBestLocation) {
             // change the best location only if it has actually changed
@@ -123,6 +124,7 @@ void LocationsModel::updateBestLocation(const LocationID &bestLocation)
 
                 QModelIndex idx = index(0, 0);
                 emit dataChanged(idx, idx);
+                bestLocationChanged = true;
             } else {
                 delete liBestLocation;
             }
@@ -141,9 +143,12 @@ void LocationsModel::updateBestLocation(const LocationID &bestLocation)
             locations_.insert(0, liBestLocation);
             mapLocations_[liBestLocation->location().id] = liBestLocation;
             endInsertRows();
+            bestLocationChanged = true;
         }
     }
-    onLanguageChanged();
+    if (bestLocationChanged) {
+        onLanguageChanged();
+    }
 }
 
 void LocationsModel::updateCustomConfigLocation(const types::Location &location)
@@ -875,7 +880,7 @@ void LocationsModel::onLanguageChanged()
     }
 
     locations_[0]->setName(tr(BEST_LOCATION_NAME));
-    emit dataChanged(index(0, 0), index(0, 0), QList<int>() << kName);
+    emit dataChanged(index(0, 0), index(0, 0), QList<int>() << Qt::DisplayRole << kName);
 }
 
 QJsonObject LocationsModel::renamedLocations() const

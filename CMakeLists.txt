@@ -284,7 +284,7 @@ configure_file(src/client/client-common/version/ws_version.h.in "${CMAKE_BINARY_
 include_directories("${CMAKE_BINARY_DIR}/generated")
 if(DEV_MODE)
     add_compile_definitions(WINDSCRIBE_DEV_MODE)
-else()
+elseif(SIGN_APP)
     add_compile_definitions(USE_SIGNATURE_CHECK)
 endif()
 
@@ -413,6 +413,7 @@ file(MAKE_DIRECTORY "${BUILD_INSTALLER_FILES}")
 # Include platform-specific packaging configuration
 if(WIN32)
     include(cmake/packaging_windows.cmake)
+    ws_setup_windows_signing_targets()
 elseif(APPLE)
     include(cmake/packaging_macos.cmake)
 elseif(UNIX)

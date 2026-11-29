@@ -1,6 +1,5 @@
 #pragma once
 
-#include "textpixmap.h"
 #include "graphicresources/independentpixmap.h"
 
 #include <QHash>
@@ -38,4 +37,3 @@ private:
 
 
 } // namespace gui_locations
-

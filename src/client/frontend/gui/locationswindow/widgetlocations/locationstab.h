@@ -107,6 +107,7 @@ private:
     static constexpr int FIRST_TAB_ICON_POS_X_VAN_GOGH = 24;
     static constexpr int FIRST_TAB_ICON_POS_X = 106;
     static constexpr int LAST_TAB_ICON_POS_X = 300;
+    static constexpr qint64 REFRESH_PING_COOLDOWN_MS = 2000;
 
     int countOfVisibleItemSlots_;
     int currentLocationListHeight_;
@@ -114,6 +115,11 @@ private:
     bool showAllTabs_;
     bool isUnlimitedData_;
     bool isDisconnected_;
+
+    bool refreshPingStateInitialized_;
+    bool lastRefreshPingVisible_;
+    bool lastRefreshPingDisconnected_;
+    QElapsedTimer refreshPingCooldownTimer_;
 
     QColor tabBackgroundColor_;
 

@@ -28,6 +28,8 @@ public:
           kStaticIpId,
           kPinnedIpId
     };
+    bool isCaptionElided = false;
+    bool isNicknameElided = false;
 };
 }
 
@@ -71,7 +73,9 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
     } else if (index.data(kIsShowAsPremium).toBool()) {
         // pro star
         QSharedPointer<IndependentPixmap> premiumStarPixmap = ImageResourcesSvg::instance().getIndependentPixmap("locations/PRO_CITY_STAR");
-        premiumStarPixmap->draw(leftRect, painter);
+        if (premiumStarPixmap) {
+            premiumStarPixmap->draw(leftRect, painter);
+        }
     } else if (lid.isCustomConfigsLocation()) {
         QString type = index.data(kCustomConfigType).toString();
         if (!type.isEmpty()) {
@@ -85,16 +89,22 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
     } else {
         if (option.isShowCountryFlagForCity()) {
             QSharedPointer<IndependentPixmap> flag = ImageResourcesSvg::instance().getCircleFlag(index.data(kCountryCode).toString());
-            flag->draw(leftRect, painter);
+            if (flag) {
+                flag->draw(leftRect, painter);
+            }
         } else if (index.data(kIs10Gbps).toBool()) {
             // 10gbps icon
             QSharedPointer<IndependentPixmap> tenGbpsPixmap = ImageResourcesSvg::instance().getIndependentPixmap("locations/10_GBPS_ICON");
-            QRect iconRect = QRect(left_offs + 18*G_SCALE, top_offs + (option.rect.height() - 20*G_SCALE) / 2, 20*G_SCALE, 20*G_SCALE);
-            tenGbpsPixmap->draw(iconRect, painter);
+            if (tenGbpsPixmap) {
+                QRect iconRect = QRect(left_offs + 18*G_SCALE, top_offs + (option.rect.height() - 20*G_SCALE) / 2, 20*G_SCALE, 20*G_SCALE);
+                tenGbpsPixmap->draw(iconRect, painter);
+            }
         } else { // generic city icon
             QSharedPointer<IndependentPixmap> cityIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/CITY_ICON");
-            QRect iconRect = QRect(left_offs + 18*G_SCALE, top_offs + (option.rect.height() - 20*G_SCALE) / 2, 20*G_SCALE, 20*G_SCALE);
-            cityIcon->draw(iconRect, painter);
+            if (cityIcon) {
+                QRect iconRect = QRect(left_offs + 18*G_SCALE, top_offs + (option.rect.height() - 20*G_SCALE) / 2, 20*G_SCALE, 20*G_SCALE);
+                cityIcon->draw(iconRect, painter);
+            }
         }
 
         // Load
@@ -189,22 +199,26 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
     } else if (disabled) {
         QSharedPointer<IndependentPixmap> consIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/UNDER_CONSTRUCTION_ICON");
         painter->setOpacity(textOpacity);
-        xOffset -= consIcon->width();
-        consIcon->draw(xOffset, top_offs + (option.rect.height() - consIcon->height()) / 2, painter);
+        if (consIcon) {
+            xOffset -= consIcon->width();
+            consIcon->draw(xOffset, top_offs + (option.rect.height() - consIcon->height()) / 2, painter);
+        } else {
+            xOffset -= 16*G_SCALE;
+        }
         xOffset -= LOCATION_ITEM_MARGIN*G_SCALE;
     } else if (lid.isCustomConfigsLocation() && !index.data(kIsCustomConfigCorrect).toBool()) { // is broken custom config?
-        bool isHoveringError = (option.hoverClickableId() == (int)ClickableRect::kErrorIcon);
-        double errorOpacity = 0.4;
-        if (qFuzzyCompare(option.selectedOpacity(), 1.0)) {
-            errorOpacity = isHoveringError ? 1.0 : OPACITY_SEVENTY;
-        }
+        double errorOpacity = qFuzzyCompare(option.selectedOpacity(), 1.0) ? OPACITY_SEVENTY : 0.4;
         painter->setOpacity(errorOpacity);
         QSharedPointer<IndependentPixmap> errorIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/ERROR_ICON");
-        xOffset -= errorIcon->width();
-        errorIcon->draw(xOffset, top_offs + (option.rect.height() - errorIcon->height()) / 2  - 1*G_SCALE, painter);
+        if (errorIcon) {
+            xOffset -= errorIcon->width();
+            errorIcon->draw(xOffset, top_offs + (option.rect.height() - errorIcon->height()) / 2, painter);
+        } else {
+            xOffset -= 16*G_SCALE;
+        }
         xOffset -= LOCATION_ITEM_MARGIN*G_SCALE;
     } else {
-        bool isHoveringPing = (option.hoverClickableId() == (int)ClickableRect::kPingLatency);
+        bool isHoveringPing = option.isDisconnected() && (option.hoverClickableId() == (int)ClickableRect::kPingLatency);
         bool isSunkenPing = isHoveringPing && (option.state & QStyle::State_Sunken);
         double pingOpacity = OPACITY_SEVENTY;
         if (qFuzzyCompare(option.selectedOpacity(), 1.0)) {
@@ -216,18 +230,29 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
         QSharedPointer<IndependentPixmap> pingIcon = ImageResourcesSvg::instance().getIndependentPixmap(pingIconNameString(pingTime.toConnectionSpeed()));
         painter->setOpacity(pingOpacity);
         xOffset -= 16*G_SCALE;
-        pingIcon->draw(xOffset + (16*G_SCALE - pingIcon->width())/2, top_offs + 6*G_SCALE, painter);
+        if (pingIcon) {
+            pingIcon->draw(xOffset + (16*G_SCALE - pingIcon->width())/2, top_offs + 6*G_SCALE, painter);
+        }
 
         QFont font = FontManager::instance().getFont(9, QFont::Light);
         int latency = index.data(kPingTime).toInt();
-        QString latencyText = (latency <= 0 ? "--" : QString::number(latency));
+        QString latencyText;
+        if (latency <= 0) {
+            latencyText = "--";
+        } else if (latency > 999) {
+            latencyText = "999+";
+        } else {
+            latencyText = QString::number(latency);
+        }
+        const int textWidth = CommonGraphics::textWidth(latencyText, font);
+        const int textHeight = CommonGraphics::textHeight(font);
 
         // latency text box
         QPainterPath path;
-        path.addRoundedRect(QRect(xOffset + (16*G_SCALE - CommonGraphics::textWidth(latencyText, font))/2 - 3*G_SCALE,
+        path.addRoundedRect(QRect(xOffset + (16*G_SCALE - textWidth)/2 - 3*G_SCALE,
                                   top_offs + 21*G_SCALE,
-                                  CommonGraphics::textWidth(latencyText, font) + 6*G_SCALE,
-                                  CommonGraphics::textHeight(font) + 2*G_SCALE),
+                                  textWidth + 6*G_SCALE,
+                                  textHeight + 2*G_SCALE),
                             3*G_SCALE, 3*G_SCALE);
         painter->setPen(Qt::NoPen);
         QColor badgeColor;
@@ -246,10 +271,10 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
         painter->setBrush(Qt::white);
         painter->setPen(Qt::white);
         painter->setFont(font);
-        painter->drawText(QRect(xOffset + (16*G_SCALE - CommonGraphics::textWidth(latencyText, font))/2,
+        painter->drawText(QRect(xOffset + (16*G_SCALE - textWidth)/2,
                                 top_offs + 22*G_SCALE,
-                                CommonGraphics::textWidth(latencyText, font),
-                                CommonGraphics::textHeight(font)),
+                                textWidth,
+                                textHeight),
                           latencyText);
         xOffset -= LOCATION_ITEM_MARGIN*G_SCALE;
     }
@@ -267,11 +292,15 @@ void CityItemDelegate::paint(QPainter *painter, const ItemStyleOption &option, c
                 painter->setOpacity(isHoveringFavorite ? OPACITY_FULL : OPACITY_SEVENTY);
                 favIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/FAV_ICON_DESELECTED");
             }
-            favIcon->draw(xOffset - favIcon->width(), top_offs + (option.rect.height() - favIcon->height()) / 2, painter);
+            if (favIcon) {
+                favIcon->draw(xOffset - favIcon->width(), top_offs + (option.rect.height() - favIcon->height()) / 2, painter);
+            }
         } else if (index.data(kIsShowP2P).toBool()) {
             painter->setOpacity(OPACITY_FULL);
             QSharedPointer<IndependentPixmap> p2pIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/NO_P2P_ICON");
-            p2pIcon->draw(xOffset - p2pIcon->width(), top_offs + (option.rect.height() - p2pIcon->height()) / 2, painter);
+            if (p2pIcon) {
+                p2pIcon->draw(xOffset - p2pIcon->width(), top_offs + (option.rect.height() - p2pIcon->height()) / 2, painter);
+            }
         }
     }
 
@@ -284,16 +313,23 @@ IItemCacheData *CityItemDelegate::createCacheData(const QModelIndex &index) cons
     int maxWidth = kCityItemMaxWidth;
     LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
 
-    QString cityCaption = CommonGraphics::maybeTruncatedText(index.data().toString(),
-                                                             FontManager::instance().getFont(15, QFont::Medium),
-                                                             (lid.isCustomConfigsLocation() ? maxWidth : kCityCaptionMaxWidth)*G_SCALE);
-    cache->add(CityItemDelegateCache::kCityId, cityCaption, FontManager::instance().getFont(15, QFont::Medium), DpiScaleManager::instance().curDevicePixelRatio());
+    QFont captionFont = FontManager::instance().getFont(15, QFont::Medium);
+    QString originalCaption = index.data().toString();
+    int captionMaxWidth = ((lid.isCustomConfigsLocation() || lid.isStaticIpsLocation()) ? maxWidth : kCityCaptionMaxWidth) * G_SCALE;
+    QString cityCaption = CommonGraphics::maybeTruncatedText(originalCaption, captionFont, captionMaxWidth);
+    cache->isCaptionElided = (originalCaption != cityCaption);
+    cache->add(CityItemDelegateCache::kCityId, cityCaption, captionFont, DpiScaleManager::instance().curDevicePixelRatio());
 
     if (!lid.isStaticIpsLocation() && !lid.isCustomConfigsLocation()) {
-        QString nickCaption = CommonGraphics::maybeTruncatedText(index.data(kDisplayNickname).toString(),
-                                                                 FontManager::instance().getFont(15, QFont::Normal),
+        QFont nickFont = FontManager::instance().getFont(15, QFont::Normal);
+        QString originalNickname = index.data(kDisplayNickname).toString();
+        QString nickCaption = CommonGraphics::maybeTruncatedText(originalNickname,
+                                                                 nickFont,
                                                                  (maxWidth - 8)*G_SCALE - cache->pixmap(CityItemDelegateCache::kCityId).width());
-        cache->add(CityItemDelegateCache::kNickId, nickCaption, FontManager::instance().getFont(15, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
+        cache->isNicknameElided = (originalNickname != nickCaption);
+        cache->add(CityItemDelegateCache::kNickId, nickCaption, nickFont, DpiScaleManager::instance().curDevicePixelRatio());
+    } else {
+        cache->isNicknameElided = false;
     }
     cache->add(CityItemDelegateCache::kStaticIpId, index.data(kStaticIp).toString(), FontManager::instance().getFont(12, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
 
@@ -311,16 +347,23 @@ void CityItemDelegate::updateCacheData(const QModelIndex &index, IItemCacheData 
     int maxWidth = kCityItemMaxWidth;
     LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
 
-    QString cityCaption = CommonGraphics::maybeTruncatedText(index.data().toString(),
-                                                              FontManager::instance().getFont(15, QFont::Medium),
-                                                              (lid.isCustomConfigsLocation() ? maxWidth : kCityCaptionMaxWidth)*G_SCALE);
-    cache->updateIfTextChanged(CityItemDelegateCache::kCityId, cityCaption, FontManager::instance().getFont(15, QFont::Medium), DpiScaleManager::instance().curDevicePixelRatio());
+    QFont captionFont = FontManager::instance().getFont(15, QFont::Medium);
+    QString originalCaption = index.data().toString();
+    int captionMaxWidth = ((lid.isCustomConfigsLocation() || lid.isStaticIpsLocation()) ? maxWidth : kCityCaptionMaxWidth) * G_SCALE;
+    QString cityCaption = CommonGraphics::maybeTruncatedText(originalCaption, captionFont, captionMaxWidth);
+    cache->isCaptionElided = (originalCaption != cityCaption);
+    cache->updateIfTextChanged(CityItemDelegateCache::kCityId, cityCaption, captionFont, DpiScaleManager::instance().curDevicePixelRatio());
 
     if (!lid.isStaticIpsLocation() && !lid.isCustomConfigsLocation()) {
-        QString nickCaption = CommonGraphics::maybeTruncatedText(index.data(kDisplayNickname).toString(),
-                                                                 FontManager::instance().getFont(15, QFont::Normal),
+        QFont nickFont = FontManager::instance().getFont(15, QFont::Normal);
+        QString originalNickname = index.data(kDisplayNickname).toString();
+        QString nickCaption = CommonGraphics::maybeTruncatedText(originalNickname,
+                                                                 nickFont,
                                                                  (maxWidth - 8)*G_SCALE - cache->pixmap(CityItemDelegateCache::kCityId).width());
-        cache->updateIfTextChanged(CityItemDelegateCache::kNickId, nickCaption, FontManager::instance().getFont(15, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
+        cache->isNicknameElided = (originalNickname != nickCaption);
+        cache->updateIfTextChanged(CityItemDelegateCache::kNickId, nickCaption, nickFont, DpiScaleManager::instance().curDevicePixelRatio());
+    } else {
+        cache->isNicknameElided = false;
     }
     cache->updateIfTextChanged(CityItemDelegateCache::kStaticIpId, index.data(kStaticIp).toString(), FontManager::instance().getFont(12, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
 
@@ -345,17 +388,12 @@ int CityItemDelegate::isInClickableArea(const ItemStyleOption &option, const QMo
     LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
 
     if (lid.isCustomConfigsLocation() && !index.data(kIsCustomConfigCorrect).toBool()) {
-        QRect errorRect = customConfigErrorRect(option.rect);
-        errorRect.adjust(-2*G_SCALE, -2*G_SCALE, 2*G_SCALE, 2*G_SCALE);
-        if (errorRect.contains(point)) {
-            return (int)ClickableRect::kErrorIcon;
-        }
-        return -1;
+        return (int)ClickableRect::kNone;
     }
 
     bool showAsPremium = index.data(kIsShowAsPremium).toBool();
     bool disabled = showAsPremium ? false : index.data(kIsDisabled).toBool();
-    if (!showAsPremium && !disabled) {
+    if (option.isDisconnected() && !showAsPremium && !disabled) {
         if (!(lid.isCustomConfigsLocation() && !index.data(kIsCustomConfigCorrect).toBool())) {
             QRect pr = pingRect(option.rect);
             pr.adjust(-2*G_SCALE, 0, 2*G_SCALE, 0);
@@ -366,20 +404,21 @@ int CityItemDelegate::isInClickableArea(const ItemStyleOption &option, const QMo
     }
 
     if (lid.isStaticIpsLocation() || lid.isCustomConfigsLocation()) {
-        return -1;
+        return (int)ClickableRect::kNone;
     }
     if (showAsPremium) {
-        return -1;
+        return (int)ClickableRect::kNone;
     }
 
     QSharedPointer<IndependentPixmap> favIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/FAV_ICON_SELECTED");
-
-    QRect rc(option.rect.left() + option.rect.width() - favIcon->width() - 59*G_SCALE,
-             (option.rect.height() - favIcon->height())/2 + option.rect.top(),
-             favIcon->width(), favIcon->height());
-    rc.adjust(-2*G_SCALE, -2*G_SCALE, 2*G_SCALE, 2*G_SCALE);    //add a little more area for the convenience of clicking
-    if (rc.contains(point)) {
-        return (int)ClickableRect::kFavorite;
+    if (favIcon) {
+        QRect rc(option.rect.left() + option.rect.width() - favIcon->width() - 59*G_SCALE,
+                 (option.rect.height() - favIcon->height())/2 + option.rect.top(),
+                 favIcon->width(), favIcon->height());
+        rc.adjust(-2*G_SCALE, -2*G_SCALE, 2*G_SCALE, 2*G_SCALE);    //add a little more area for the convenience of clicking
+        if (rc.contains(point)) {
+            return (int)ClickableRect::kFavorite;
+        }
     }
     return (int)ClickableRect::kNone;
 }
@@ -395,28 +434,16 @@ int CityItemDelegate::isInTooltipArea(const ItemStyleOption &option, const QMode
         }
     }
 
-    int maxWidth = kCityItemMaxWidth;
+    const CityItemDelegateCache *cache = static_cast<const CityItemDelegateCache *>(cacheData);
 
-    if (captionRect(option.rect, cacheData).contains(point)) {
-        QString originalCaption = index.data().toString();
-        QString truncatedCaption = CommonGraphics::maybeTruncatedText(
-            originalCaption,
-            FontManager::instance().getFont(16, QFont::Medium),
-            (lid.isCustomConfigsLocation() ? maxWidth : kCityCaptionMaxWidth)*G_SCALE);
-        if (originalCaption != truncatedCaption)
-            return (int)TooltipRect::kItemCaption;
+    if (cache && cache->isCaptionElided && captionRect(option, index, cacheData).contains(point)) {
+        return (int)TooltipRect::kItemCaption;
     }
 
     // Check if nickname is elided and mouse is over it
-    if (!lid.isStaticIpsLocation() && !lid.isCustomConfigsLocation()) {
-        if (nicknameRect(option.rect, cacheData).contains(point)) {
-            QString originalNickname = index.data(kDisplayNickname).toString();
-            const CityItemDelegateCache *cache = static_cast<const CityItemDelegateCache *>(cacheData);
-            QString truncatedNickname = CommonGraphics::maybeTruncatedText(originalNickname,
-                                                                           FontManager::instance().getFont(16, QFont::Light),
-                                                                           (maxWidth - 8)*G_SCALE - cache->pixmap(CityItemDelegateCache::kCityId).width());
-            if (originalNickname != truncatedNickname)
-                return (int)TooltipRect::kItemNickname;
+    if (cache && !lid.isStaticIpsLocation() && !lid.isCustomConfigsLocation()) {
+        if (cache->isNicknameElided && nicknameRect(option, index, cacheData).contains(point)) {
+            return (int)TooltipRect::kItemNickname;
         }
     }
 
@@ -453,7 +480,7 @@ void CityItemDelegate::tooltipEnterEvent(const ItemStyleOption &option, const QM
         ti.parent = widget;
         TooltipController::instance().showTooltipBasic(ti);
     } else if (tooltipId == (int)TooltipRect::kItemCaption) {
-        QRect rc = captionRect(option.rect, cacheData);
+        QRect rc = captionRect(option, index, cacheData);
         QPoint pt = widget->mapToGlobal(QPoint(rc.x() + rc.width()/2, rc.top() - 3*G_SCALE));
         TooltipInfo ti(TOOLTIP_TYPE_BASIC, TOOLTIP_ID_LOCATIONS_ITEM_CAPTION);
         ti.x = pt.x();
@@ -464,7 +491,7 @@ void CityItemDelegate::tooltipEnterEvent(const ItemStyleOption &option, const QM
         ti.parent = widget;
         TooltipController::instance().showTooltipBasic(ti);
     } else if (tooltipId == (int)TooltipRect::kItemNickname) {
-        QRect rc = nicknameRect(option.rect, cacheData);
+        QRect rc = nicknameRect(option, index, cacheData);
         QPoint pt = widget->mapToGlobal(QPoint(rc.x() + rc.width()/2, rc.top() - 3*G_SCALE));
         TooltipInfo ti(TOOLTIP_TYPE_BASIC, TOOLTIP_ID_ELIDED_TEXT);
         ti.x = pt.x();
@@ -480,7 +507,8 @@ void CityItemDelegate::tooltipEnterEvent(const ItemStyleOption &option, const QM
         TooltipInfo ti(TOOLTIP_TYPE_BASIC, TOOLTIP_ID_LOCATIONS_PING_TIME);
         ti.x = pt.x();
         ti.y = pt.y();
-        ti.title = QWidget::tr("Click to test ping");
+        ti.title = option.isDisconnected() ? QWidget::tr("Click to test ping")
+                                           : QWidget::tr("Ping unavailable while connected");
         ti.tailtype = TOOLTIP_TAIL_BOTTOM;
         ti.tailPosPercent = 0.5;
         ti.parent = widget;
@@ -523,44 +551,54 @@ QRect CityItemDelegate::customConfigErrorRect(const QRect &itemRect) const
 {
     // Custom config doesn't have 'a favorite' icon, so it's safe to assume that it's the last icon
     QSharedPointer<IndependentPixmap> errorIcon = ImageResourcesSvg::instance().getIndependentPixmap("locations/ERROR_ICON");
+    if (!errorIcon) {
+        return QRect();
+    }
     int scaledX = itemRect.width() - errorIcon->width() - 27*G_SCALE;
-    int scaledY = (itemRect.height() - errorIcon->height())/2;
+    int scaledY = (itemRect.height() - errorIcon->height()) / 2;
     return QRect(itemRect.left() + scaledX, itemRect.top() + scaledY, errorIcon->width(), errorIcon->height());
 }
 
 QRect CityItemDelegate::pingRect(const QRect &itemRect) const
 {
     int rightEdge = itemRect.left() + itemRect.width() - 27*G_SCALE;
+    int centerX = rightEdge - 8*G_SCALE;
     int width = 24 * G_SCALE;
-    int left = rightEdge - width;
-    return QRect(left, itemRect.top(), width, itemRect.height());
+    int left = centerX - width / 2;
+    int top = itemRect.top() + 6*G_SCALE;
+    int height = itemRect.height() - 12*G_SCALE;
+    return QRect(left, top, width, height);
 }
 
-QRect CityItemDelegate::captionRect(const QRect &itemRect, const IItemCacheData *cacheData) const
+QRect CityItemDelegate::captionRect(const ItemStyleOption &option, const QModelIndex &index, const IItemCacheData *cacheData) const
 {
     const CityItemDelegateCache *cache = static_cast<const CityItemDelegateCache *>(cacheData);
     IndependentPixmap pixmapCaption = cache->pixmap(CityItemDelegateCache::kCityId);
-    return QRect(itemRect.left() + 2*LOCATION_ITEM_MARGIN*G_SCALE + LOCATION_ITEM_FLAG_WIDTH*G_SCALE,
-                 itemRect.top() + (itemRect.height() - pixmapCaption.height()) / 2,
+    LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
+    bool isTwoLine = option.isShowCountryFlagForCity() || lid.isStaticIpsLocation();
+    int y = isTwoLine ? (option.rect.top() + 2*G_SCALE)
+                      : (option.rect.top() + (option.rect.height() - pixmapCaption.height()) / 2);
+    return QRect(option.rect.left() + 56*G_SCALE,
+                 y,
                  pixmapCaption.width(), pixmapCaption.height());
 }
 
-QRect CityItemDelegate::nicknameRect(const QRect &itemRect, const IItemCacheData *cacheData) const
+QRect CityItemDelegate::nicknameRect(const ItemStyleOption &option, const QModelIndex &index, const IItemCacheData *cacheData) const
 {
     const CityItemDelegateCache *cache = static_cast<const CityItemDelegateCache *>(cacheData);
     IndependentPixmap pixmapNick = cache->pixmap(CityItemDelegateCache::kNickId);
     if (pixmapNick.isNull())
         return QRect();
 
-    IndependentPixmap pixmapCaption = cache->pixmap(CityItemDelegateCache::kCityId);
-
-    QRect rcCaption(itemRect.left() + 2*LOCATION_ITEM_MARGIN*G_SCALE + LOCATION_ITEM_FLAG_WIDTH*G_SCALE,
-                   itemRect.top() + (itemRect.height() - pixmapCaption.height()) / 2,
-                   pixmapCaption.width(), pixmapCaption.height());
+    QRect rcCaption = captionRect(option, index, cacheData);
+    LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
+    bool isTwoLine = option.isShowCountryFlagForCity() || lid.isStaticIpsLocation();
+    int y = isTwoLine ? (option.rect.top() + 2*G_SCALE)
+                      : (option.rect.top() + (option.rect.height() - pixmapNick.height()) / 2);
 
     return QRect(rcCaption.left() + rcCaption.width() + 8*G_SCALE,
-                itemRect.top() + (itemRect.height() - pixmapNick.height()) / 2,
-                pixmapNick.width(), pixmapNick.height());
+                 y,
+                 pixmapNick.width(), pixmapNick.height());
 }
 
 } // namespace gui_locations

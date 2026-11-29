@@ -30,21 +30,42 @@ int InstallSplitTunnel::executeStep()
             throw system_error(ec, "failed to copy driver to system drivers folder");
         }
 
-        hSCM = ::OpenSCManager(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
+        hSCM = ::OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
 
         if (hSCM == NULL) {
             throw system_error(::GetLastError(), system_category(), "OpenSCManager");
         }
 
+        const wchar_t *kServiceName = L"WindscribeSplitTunnel";
+        const wchar_t *kDisplayName = L"Windscribe Split Tunnel Callout Driver";
+        const wchar_t *kBinaryPath = L"\\SystemRoot\\system32\\DRIVERS\\WindscribeSplitTunnel.sys";
+
         // NOTE: the path we register for the service must use the 'SystemRoot' directive.  Using C:/Windows
         // will cause the service to fail to start with ERROR_PATH_NOT_FOUND, as the kernel is not aware of
         // drive mount letters.
-        hService = ::CreateService(hSCM, L"WindscribeSplitTunnel", L"Windscribe Split Tunnel Callout Driver",
+        hService = ::CreateService(hSCM, kServiceName, kDisplayName,
                                    SERVICE_START | DELETE | SERVICE_STOP, SERVICE_KERNEL_DRIVER, SERVICE_DEMAND_START,
-                                   SERVICE_ERROR_NORMAL, L"\\SystemRoot\\system32\\DRIVERS\\WindscribeSplitTunnel.sys",
+                                   SERVICE_ERROR_NORMAL, kBinaryPath,
                                    L"NDIS", NULL, L"TCPIP", NULL, NULL);
         if (hService == NULL) {
-            throw system_error(::GetLastError(), system_category(), "CreateService");
+            const DWORD createErr = ::GetLastError();
+            if (createErr == ERROR_SERVICE_EXISTS) {
+                spdlog::info("InstallSplitTunnel: service already exists, updating configuration");
+                hService = ::OpenService(hSCM, kServiceName,
+                                         SERVICE_CHANGE_CONFIG | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+                if (hService == NULL) {
+                    throw system_error(::GetLastError(), system_category(), "OpenService");
+                }
+                SERVICE_STATUS svcStatus{};
+                ::ControlService(hService, SERVICE_CONTROL_STOP, &svcStatus);
+                if (!::ChangeServiceConfig(hService, SERVICE_KERNEL_DRIVER, SERVICE_DEMAND_START,
+                                           SERVICE_ERROR_NORMAL, kBinaryPath, L"NDIS", NULL, L"TCPIP",
+                                           NULL, NULL, kDisplayName)) {
+                    throw system_error(::GetLastError(), system_category(), "ChangeServiceConfig");
+                }
+            } else {
+                throw system_error(createErr, system_category(), "CreateService");
+            }
         }
     }
     catch (system_error& ex) {

@@ -26,6 +26,7 @@ public:
 
     void setShowLocationLoad(bool isShowLocationLoad);
     void setShowCountryFlagForCity(bool isShowCountryFlagForCity);
+    void setIsDisconnected(bool isDisconnected);
 
     void selectFirstItemIfNoSelected();
 
@@ -49,6 +50,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 signals:
     void selected(const LocationID &lid);
@@ -73,6 +75,7 @@ private:
     bool isShowLatencyInMs_;
     bool isShowLocationLoad_;
     bool isShowCountryFlagForCity_;
+    bool isDisconnected_;
 
     QVector<QPersistentModelIndex> items_;
     QHash<QPersistentModelIndex, QSharedPointer<IItemCacheData>> itemsCacheData_;
@@ -92,6 +95,7 @@ private:
     bool bMousePressed_;
     QPersistentModelIndex mousePressedItem_;
     int mousePressedClickableId_;
+    int lastDragHoverClickableId_;
 
     bool isAnimationJustStarted_ = false;
 
@@ -121,6 +125,7 @@ private:
     void updateExpandingAnimationParams();
     void setupExpandingAnimation(QAbstractAnimation::Direction direction, int startValue, int endValue, int duration);
     void closeAndClearAllActiveTooltips(const QPersistentModelIndex &modelIndex);
+    void clearSelectionAndTooltips();
 
     void removeInvalidExpandedIndexes();
     void removeCacheDataForInvalidIndexes();
@@ -131,4 +136,3 @@ private:
 };
 
 } // namespace gui_locations
-

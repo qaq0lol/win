@@ -26,6 +26,11 @@ int NodeSelectionAlgorithm::selectRandomNodeBasedOnWeight(const QVector<QSharedP
             sum_weights += w;
         }
 
+        if (sum_weights <= 0.0)
+        {
+            return Utils::generateIntegerRandom(0, nodes.size() - 1);
+        }
+
         QVector<double> p;
         for (int i = 0; i < nodes.size(); ++i)
         {

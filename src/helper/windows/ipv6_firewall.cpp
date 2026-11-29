@@ -196,13 +196,14 @@ void Ipv6Firewall::addFilters(HANDLE engineHandle, bool allowLanTraffic, bool is
         if (!ai.hasNonLinkLocalV6(*it)) {
             continue;
         }
-        NET_LUID luid;
+        NET_LUID luid = {};
         NETIO_STATUS luidStatus = ConvertInterfaceIndexToLuid(*it, &luid);
         if (luidStatus != NO_ERROR) {
             spdlog::error("Ipv6Firewall::addFilters(), ConvertInterfaceIndexToLuid failed for ifIndex {}: {}", *it, luidStatus);
+            continue;
         }
 
-        ret = Utils::addFilterV6(engineHandle, nullptr, FWP_ACTION_PERMIT, 0, subLayerGUID_, FIREWALL_SUBLAYER_IPV6_NAMEW, &luid);
+        ret = Utils::addFilterV6(engineHandle, nullptr, FWP_ACTION_PERMIT, 1, subLayerGUID_, FIREWALL_SUBLAYER_IPV6_NAMEW, &luid);
         if (!ret) {
             spdlog::error("Ipv6Firewall::addFilters(), add permit filter failed");
         }
@@ -270,15 +271,16 @@ void Ipv6Firewall::addFilters(HANDLE engineHandle, bool allowLanTraffic, bool is
             }
 
             // Permit tunnel LUID at weight 4 so redirected apps' tunnel v6 beats the block above
-            // (the base tunnel permit is at weight 0).
+            // (the base tunnel permit is at weight 1).
             for (std::vector<NET_IFINDEX>::iterator it = taps.begin(); it != taps.end(); ++it) {
                 if (!ai.hasNonLinkLocalV6(*it)) {
                     continue;
                 }
-                NET_LUID luid;
+                NET_LUID luid = {};
                 NETIO_STATUS luidStatus = ConvertInterfaceIndexToLuid(*it, &luid);
                 if (luidStatus != NO_ERROR) {
                     spdlog::error("Ipv6Firewall::addFilters(), ConvertInterfaceIndexToLuid failed for ifIndex {}: {}", *it, luidStatus);
+                    continue;
                 }
 
                 ret = Utils::addFilterV6(engineHandle, nullptr, FWP_ACTION_PERMIT, 4, subLayerGUID_, FIREWALL_SUBLAYER_IPV6_NAMEW, &luid);

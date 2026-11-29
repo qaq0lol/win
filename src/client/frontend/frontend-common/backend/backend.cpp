@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QPointer>
 
 #include "engine/engine.h"
 #ifdef CLI_ONLY
@@ -1196,9 +1197,7 @@ void Backend::rePingLocations()
         return;
     }
     if (engine_) {
-        QMetaObject::invokeMethod(engine_, [this]() {
-            engine_->rePingLocations();
-        });
+        QMetaObject::invokeMethod(engine_, &Engine::rePingLocations, Qt::QueuedConnection);
     }
 }
 
@@ -1209,8 +1208,11 @@ void Backend::rePingLocation(const LocationID &locationId)
         return;
     }
     if (engine_) {
-        QMetaObject::invokeMethod(engine_, [this, locationId]() {
-            engine_->rePingLocation(locationId);
-        });
+        QPointer<Engine> engine(engine_);
+        QMetaObject::invokeMethod(engine_, [engine, locationId]() {
+            if (engine) {
+                engine->rePingLocation(locationId);
+            }
+        }, Qt::QueuedConnection);
     }
 }

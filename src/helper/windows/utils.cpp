@@ -141,15 +141,22 @@ std::wstring guidToStr(const GUID &guid)
 
 std::wstring getExePath()
 {
-    wchar_t buffer[MAX_PATH];
-    const DWORD len = GetModuleFileName(NULL, buffer, MAX_PATH);
+    wchar_t buffer[MAX_PATH] = {};
+    const DWORD len = ::GetModuleFileNameW(NULL, buffer, MAX_PATH);
     if (len == 0) {
-        spdlog::error("getExePath - GetModuleFileName failed: {}", ::GetLastError());
-    } else if (len == MAX_PATH && ::GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-        spdlog::error("getExePath - GetModuleFileName truncated the path");
+        spdlog::error("getExePath - GetModuleFileNameW failed: {}", ::GetLastError());
+        return L"";
     }
-    std::wstring::size_type pos = std::wstring(buffer).find_last_of(L"\\/");
-    return std::wstring(buffer).substr(0, pos);
+    if (len >= MAX_PATH) {
+        spdlog::error("getExePath - GetModuleFileNameW truncated the path");
+        return L"";
+    }
+    const std::wstring fullPath(buffer, len);
+    const std::wstring::size_type pos = fullPath.find_last_of(L"\\/");
+    if (pos == std::wstring::npos) {
+        return L"";
+    }
+    return fullPath.substr(0, pos);
 }
 
 std::wstring getDirPathFromFullPath(std::wstring &fullPath)
@@ -354,7 +361,7 @@ bool verifyAppProcessPath(HANDLE hPipe)
         return false;
     }
 
-    wsl::Win32Handle processHandle(::OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pidClient));
+    wsl::Win32Handle processHandle(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pidClient));
     if (!processHandle.isValid()) {
         spdlog::error("verifyAppProcessPath OpenProcess failed {}", ::GetLastError());
         return false;
@@ -373,20 +380,26 @@ bool verifyAppProcessPath(HANDLE hPipe)
         return false;
     }
 
-    wchar_t path[MAX_PATH];
-    if (::GetModuleFileNameEx(processHandle.getHandle(), NULL, path, MAX_PATH) == 0) {
-        spdlog::error("verifyAppProcessPath GetModuleFileNameEx failed {}", ::GetLastError());
+    wchar_t path[MAX_PATH] = {};
+    DWORD pathLen = MAX_PATH;
+    if (!::QueryFullProcessImageNameW(processHandle.getHandle(), 0, path, &pathLen) || pathLen == 0) {
+        spdlog::error("verifyAppProcessPath QueryFullProcessImageNameW failed {}", ::GetLastError());
         return false;
     }
 
-    std::wstring appExePath = getExePath() + std::wstring(L"\\" WS_PRODUCT_NAME_W L".exe");
+    const std::wstring exeDir = getExePath();
+    if (exeDir.empty()) {
+        spdlog::error("verifyAppProcessPath failed to resolve helper exe directory");
+        return false;
+    }
+    const std::wstring appExePath = exeDir + std::wstring(L"\\" WS_PRODUCT_NAME_W L".exe");
 
     if (!iequals(appExePath, path)) {
         spdlog::error(L"verifyAppProcessPath invalid process path: {}", path);
         return false;
     }
 
-#if defined(USE_SIGNATURE_CHECK)
+#if defined(USE_SIGNATURE_CHECK) && !defined(WINDSCRIBE_DEV_MODE)
     ExecutableSignature sigCheck;
     if (!sigCheck.verify(path)) {
         spdlog::error("verifyAppProcessPath signature verify failed. Err = {}", sigCheck.lastError());
@@ -500,12 +513,16 @@ bool setNetworkAdapterState(ULONG ifIndex, bool enable)
 
 GUID guidFromString(const std::wstring &str)
 {
-    GUID reqGUID;
-    unsigned long p0;
-    unsigned int p1, p2, p3, p4, p5, p6, p7, p8, p9, p10;
+    GUID reqGUID = {};
+    unsigned long p0 = 0;
+    unsigned int p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0, p8 = 0, p9 = 0, p10 = 0;
 
-    swscanf_s(str.c_str(), L"{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-              &p0, &p1, &p2, &p3, &p4, &p5, &p6, &p7, &p8, &p9, &p10);
+    const int parsed = swscanf_s(str.c_str(), L"{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+                                 &p0, &p1, &p2, &p3, &p4, &p5, &p6, &p7, &p8, &p9, &p10);
+    if (parsed != 11) {
+        spdlog::error(L"guidFromString - invalid GUID string: {}", str);
+        return reqGUID;
+    }
     reqGUID.Data1 = p0;
     reqGUID.Data2 = static_cast<unsigned short>(p1);
     reqGUID.Data3 = static_cast<unsigned short>(p2);

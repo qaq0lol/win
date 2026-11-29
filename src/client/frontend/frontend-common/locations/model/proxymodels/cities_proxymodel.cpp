@@ -1,4 +1,7 @@
 #include "cities_proxymodel.h"
+
+#include <algorithm>
+
 #include "utils/ws_assert.h"
 
 namespace gui_locations {
@@ -184,11 +187,19 @@ void CitiesProxyModel::onRowsAboutToBeMoved(const QModelIndex &sourceParent, int
         if (countChilds > 0)
         {
             int destInd = findInternalIndex(sourceParent, destinationRow);
+            if (destInd >= internalInd && destInd <= internalInd + countChilds)
+            {
+                return;
+            }
             beginMoveRows(QModelIndex(), internalInd, internalInd + countChilds - 1, QModelIndex(), destInd);
 
-            for (int i = internalInd; i < (internalInd + countChilds); i++)
+            if (destInd < internalInd)
             {
-                items_.move(i, destInd + i - internalInd);
+                std::rotate(items_.begin() + destInd, items_.begin() + internalInd, items_.begin() + internalInd + countChilds);
+            }
+            else
+            {
+                std::rotate(items_.begin() + internalInd, items_.begin() + internalInd + countChilds, items_.begin() + destInd);
             }
             isBeginMoveRowsCalled_ = true;
         }
@@ -197,8 +208,19 @@ void CitiesProxyModel::onRowsAboutToBeMoved(const QModelIndex &sourceParent, int
     {
         int internalInd = findInternalIndex(sourceParent, sourceStart);
         int destInd = findInternalIndex(sourceParent, destinationRow);
+        if (destInd == internalInd || destInd == internalInd + 1)
+        {
+            return;
+        }
         beginMoveRows(QModelIndex(), internalInd, internalInd, QModelIndex(), destInd);
-        items_.move(internalInd, destInd);
+        if (destInd < internalInd)
+        {
+            std::rotate(items_.begin() + destInd, items_.begin() + internalInd, items_.begin() + internalInd + 1);
+        }
+        else
+        {
+            std::rotate(items_.begin() + internalInd, items_.begin() + internalInd + 1, items_.begin() + destInd);
+        }
         isBeginMoveRowsCalled_ = true;
     }
 }
@@ -232,7 +254,8 @@ void CitiesProxyModel::initModel()
 int CitiesProxyModel::findInternalIndex(const QModelIndex &parent, int row)
 {
     int cnt = 0;
-    for (int i = 0, rowCnt = sourceModel()->rowCount(); i < rowCnt; ++i)
+    const int rowCnt = sourceModel()->rowCount();
+    for (int i = 0; i < rowCnt; ++i)
     {
         if (!parent.isValid() && row == i)
         {
@@ -246,9 +269,12 @@ int CitiesProxyModel::findInternalIndex(const QModelIndex &parent, int row)
         }
         cnt += sourceModel()->rowCount(mi);
     }
+    if (!parent.isValid() && row == rowCnt)
+    {
+        return cnt;
+    }
     WS_ASSERT(false);
     return -1;
 }
 
 } //namespace gui_locations
-

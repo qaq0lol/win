@@ -3,13 +3,21 @@ name: Build Windscribe Windows
 on:
   push:
     branches: [ v2.25.8, master, main ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-windows:
     name: Build Windows x64
     runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Source Code
@@ -17,6 +25,22 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+
+      - name: Read Version
+        id: version
+        shell: pwsh
+        run: |
+          $content = Get-Content -Raw "cmake/integrations/windscribe.cmake"
+          $major = [regex]::Match($content, 'set\(WS_VERSION_MAJOR\s+(\d+)\)').Groups[1].Value
+          $minor = [regex]::Match($content, 'set\(WS_VERSION_MINOR\s+(\d+)\)').Groups[1].Value
+          $build = [regex]::Match($content, 'set\(WS_VERSION_BUILD\s+(\d+)\)').Groups[1].Value
+          if (-not ($major -and $minor -and $build)) {
+            Write-Error "Failed to parse version from cmake/integrations/windscribe.cmake"
+            exit 1
+          }
+          $ver = "$major.$minor.$build"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Detected version: $ver"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -28,12 +52,23 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r tools/requirements.txt
 
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: ${{ runner.os }}-sccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-
+
       - name: Cache vcpkg dependencies
         uses: actions/cache@v4
         id: vcpkg-cache
         with:
           path: D:\ws_vcpkg
-          key: ${{ runner.os }}-vcpkg-${{ hashFiles('tools/vcpkg/**', 'CMakeLists.txt') }}
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('tools/vcpkg/**', 'cmake/vcpkg.cmake', 'CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-vcpkg-
 
@@ -41,10 +76,24 @@ jobs:
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          git clone https://github.com/Windscribe/ws-vcpkg-registry.git
-          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat D:\ws_vcpkg
+          $registryDir = Join-Path "${{ runner.temp }}" "ws-vcpkg-registry"
+          if (Test-Path $registryDir) {
+            Remove-Item -Recurse -Force $registryDir
+          }
+          git clone --depth 1 https://github.com/Windscribe/ws-vcpkg-registry.git $registryDir
+          & "$registryDir\install-vcpkg\vcpkg_install.bat" D:\ws_vcpkg
+
+      - name: Cache build-libs dependencies
+        uses: actions/cache@v4
+        id: build-libs-cache
+        with:
+          path: build-libs
+          key: ${{ runner.os }}-build-libs-${{ hashFiles('tools/deps/install_openvpn_dco.py', 'tools/deps/install_wintun.py', 'tools/deps/install_wstunnel.py', 'tools/deps/installutils.py') }}
+          restore-keys: |
+            ${{ runner.os }}-build-libs-
 
       - name: Install Windows Driver Dependencies (Wintun, WSTunnel, OpenVPN DCO)
+        if: steps.build-libs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python tools/deps/install_openvpn_dco.py
@@ -55,11 +104,16 @@ jobs:
         shell: pwsh
         env:
           VCPKG_ROOT: D:\ws_vcpkg
+          SCCACHE_DIR: ${{ runner.temp }}\sccache
+          SCCACHE_CACHE_SIZE: 5G
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
         run: |
           if (Get-Alias curl -ErrorAction SilentlyContinue) {
             Remove-Item alias:curl
           }
-          python tools/build_all.py --dev-mode
+          python tools/build_all.py
+          sccache --show-stats
 
       - name: Prepare Artifacts
         shell: pwsh
@@ -68,13 +122,17 @@ jobs:
           if (Test-Path "build-exe") {
             Copy-Item -Path "build-exe\*" -Destination "artifacts\" -Recurse -Force
           }
-          Get-ChildItem -Path "build" -Recurse -Filter "Windscribe.exe" | ForEach-Object {
-            Copy-Item -Path $_.FullName -Destination "artifacts\" -Force
-          }
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Windscribe-Windows-v2.25.8-ActivePing
+          name: Windscribe-Windows-v${{ steps.version.outputs.version }}
           path: artifacts/
           retention-days: 7
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

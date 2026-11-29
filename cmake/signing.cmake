@@ -18,8 +18,6 @@ if(WIN32)
     set(SIGNING_TIMESTAMP "http://timestamp.digicert.com")
     set(WINDOWS_CERT_SUBJECT_NAME "Windscribe Limited")
 
-    set(WINDOWS_SIGN_PARAMS "/fd SHA256 /td SHA256 /tr ${SIGNING_TIMESTAMP} /f ${SIGNING_CERT} /csp \"eToken Base Cryptographic Provider\" /kc \"[{{%WINDOWS_SIGNING_TOKEN_PASSWORD%}}]=%CONTAINER_NAME%\" /n \"${WINDOWS_CERT_SUBJECT_NAME}\"")
-
     if(SIGN_APP OR SIGN_INSTALLER OR SIGN_BOOTSTRAP)
         if(NOT SIGNTOOL)
             message(FATAL_ERROR "signtool not found in the Windows SDK. Cannot sign.")
@@ -29,9 +27,29 @@ if(WIN32)
             message(FATAL_ERROR "Signing certificate not found at ${SIGNING_CERT}. Cannot sign.")
         endif()
 
-        if(NOT DEFINED ENV{WINDOWS_SIGNING_TOKEN_PASSWORD})
+        if(NOT DEFINED ENV{WINDOWS_SIGNING_TOKEN_PASSWORD} OR "$ENV{WINDOWS_SIGNING_TOKEN_PASSWORD}" STREQUAL "")
             message(FATAL_ERROR "WINDOWS_SIGNING_TOKEN_PASSWORD environment variable is not set. Cannot sign.")
         endif()
+
+        if(NOT DEFINED ENV{CONTAINER_NAME} OR "$ENV{CONTAINER_NAME}" STREQUAL "")
+            message(FATAL_ERROR "CONTAINER_NAME environment variable is not set. Cannot sign.")
+        endif()
+    endif()
+
+    set(WINDOWS_SIGN_PARAMS
+        /fd SHA256
+        /td SHA256
+        /tr "${SIGNING_TIMESTAMP}"
+        /f "${SIGNING_CERT}"
+        /csp "eToken Base Cryptographic Provider"
+        /kc "[{{$ENV{WINDOWS_SIGNING_TOKEN_PASSWORD}}}]=$ENV{CONTAINER_NAME}"
+        /n "${WINDOWS_CERT_SUBJECT_NAME}"
+    )
+endif()
+
+function(ws_setup_windows_signing_targets)
+    if(NOT WIN32)
+        return()
     endif()
 
     if(SIGN_APP)
@@ -39,11 +57,21 @@ if(WIN32)
         if(TARGET copy-app-artifacts)
             add_dependencies(sign-app copy-app-artifacts)
         endif()
+        if(TARGET prep-installer-windows)
+            add_dependencies(prep-installer-windows sign-app)
+        endif()
 
         add_custom_command(TARGET sign-app
-            COMMAND @for %f in (${BUILD_INSTALLER_FILES}/*.exe ${BUILD_INSTALLER_FILES}/*.dll)
-                    do @\"${SIGNTOOL}\" sign ${WINDOWS_SIGN_PARAMS} \"${BUILD_INSTALLER_FILES}/%~nxf\" >nul 2>&1
+            COMMAND powershell -NoProfile -Command
+                "$files = Get-ChildItem -Path '${BUILD_INSTALLER_FILES}' -Include '*.exe','*.dll' -File; \
+                 if (-not $files) { Write-Error 'No .exe or .dll files found to sign'; exit 1 }; \
+                 foreach ($f in $files) { \
+                     Write-Host ('Signing ' + $f.Name); \
+                     & '${SIGNTOOL}' sign /fd SHA256 /td SHA256 /tr '${SIGNING_TIMESTAMP}' /f '${SIGNING_CERT}' /csp 'eToken Base Cryptographic Provider' /kc ('[{{' + $env:WINDOWS_SIGNING_TOKEN_PASSWORD + '}}]=' + $env:CONTAINER_NAME) /n '${WINDOWS_CERT_SUBJECT_NAME}' $f.FullName; \
+                     if ($LASTEXITCODE -ne 0) { Write-Error ('Failed to sign ' + $f.FullName + ' (exit code ' + $LASTEXITCODE + ')'); exit $LASTEXITCODE } \
+                 }"
             COMMENT "Signing Windows executables and DLLs..."
+            VERBATIM
         )
     endif()
 
@@ -52,10 +80,14 @@ if(WIN32)
         if(TARGET ${WS_WIN_INSTALLER_TARGET})
             add_dependencies(sign-installer ${WS_WIN_INSTALLER_TARGET})
         endif()
+        if(TARGET prep-bootstrap)
+            add_dependencies(prep-bootstrap sign-installer)
+        endif()
 
         add_custom_command(TARGET sign-installer
             COMMAND ${CMAKE_COMMAND} -E echo "Signing installer..."
-            COMMAND ${SIGNTOOL} sign ${WINDOWS_SIGN_PARAMS} ${CMAKE_BINARY_DIR}/src/installer/${INSTALLER_TYPE}/windows/installer/${WS_WIN_INSTALLER_TARGET}.exe
+            COMMAND "${SIGNTOOL}" sign ${WINDOWS_SIGN_PARAMS} "${CMAKE_BINARY_DIR}/src/installer/${INSTALLER_TYPE}/windows/installer/${WS_WIN_INSTALLER_TARGET}.exe"
+            VERBATIM
         )
     endif()
 
@@ -64,13 +96,17 @@ if(WIN32)
         if(TARGET ${WS_WIN_BOOTSTRAP_TARGET})
             add_dependencies(sign-bootstrap ${WS_WIN_BOOTSTRAP_TARGET})
         endif()
+        if(TARGET deploy)
+            add_dependencies(deploy sign-bootstrap)
+        endif()
 
         add_custom_command(TARGET sign-bootstrap
-            COMMAND ${SIGNTOOL} sign ${WINDOWS_SIGN_PARAMS} ${CMAKE_BINARY_DIR}/src/installer/${INSTALLER_TYPE}/windows/bootstrap/${WS_PRODUCT_NAME_LOWER}_installer.exe
+            COMMAND "${SIGNTOOL}" sign ${WINDOWS_SIGN_PARAMS} "${CMAKE_BINARY_DIR}/src/installer/${INSTALLER_TYPE}/windows/bootstrap/${WS_PRODUCT_NAME_LOWER}_installer.exe"
             COMMENT "Signing bootstrap..."
+            VERBATIM
         )
     endif()
-endif()
+endfunction()
 
 # ------------------------------------------------------------------------------
 # macOS Signing Configuration

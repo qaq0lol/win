@@ -27,8 +27,8 @@ private:
     QString pingIconNameString(int connectionSpeedIndex) const;
     QRect pingRect(const QRect &itemRect) const;
     QRect customConfigErrorRect(const QRect &itemRect) const;
-    QRect captionRect(const QRect &itemRect, const IItemCacheData *cacheData) const;
-    QRect nicknameRect(const QRect &itemRect, const IItemCacheData *cacheData) const;
+    QRect captionRect(const ItemStyleOption &option, const QModelIndex &index, const IItemCacheData *cacheData) const;
+    QRect nicknameRect(const ItemStyleOption &option, const QModelIndex &index, const IItemCacheData *cacheData) const;
 };
 
 } // namespace gui_locations

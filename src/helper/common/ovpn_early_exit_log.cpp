@@ -4,6 +4,10 @@
 #include <string>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <wchar.h>
 #endif
 
@@ -53,6 +57,7 @@ bool isActionable(const std::string &line)
 
 } // namespace
 
+#ifndef _WIN32
 namespace {
 
 std::string readOpenFile(FILE *file)
@@ -91,12 +96,70 @@ std::string readOpenFile(FILE *file)
 }
 
 } // namespace
+#endif
 
 #ifdef _WIN32
 std::string readFile(const std::wstring &path)
 {
-    FILE *file = _wfopen(path.c_str(), L"rb");
-    return readOpenFile(file);
+    // Open without following reparse points so SYSTEM cannot be tricked into reading arbitrary
+    // files via a symlink/junction planted in the user-writable log directory.
+    HANDLE hFile = ::CreateFileW(path.c_str(),
+                                 GENERIC_READ,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr,
+                                 OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                                 nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return std::string();
+    }
+
+    BY_HANDLE_FILE_INFORMATION fileInfo = {};
+    if (!::GetFileInformationByHandle(hFile, &fileInfo) ||
+        (fileInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 ||
+        ::GetFileType(hFile) != FILE_TYPE_DISK) {
+        ::CloseHandle(hFile);
+        return std::string();
+    }
+
+    LARGE_INTEGER fileSize = {};
+    if (!::GetFileSizeEx(hFile, &fileSize) || fileSize.QuadPart <= 0) {
+        ::CloseHandle(hFile);
+        return std::string();
+    }
+
+    constexpr LONGLONG kTailBytes = 4096;
+    const LONGLONG offset = fileSize.QuadPart > kTailBytes ? fileSize.QuadPart - kTailBytes : 0;
+    LARGE_INTEGER seekPos = {};
+    seekPos.QuadPart = offset;
+    if (!::SetFilePointerEx(hFile, seekPos, nullptr, FILE_BEGIN)) {
+        ::CloseHandle(hFile);
+        return std::string();
+    }
+
+    const size_t toRead = static_cast<size_t>(fileSize.QuadPart - offset);
+    std::string text(toRead, '\0');
+    size_t totalRead = 0;
+    while (totalRead < toRead) {
+        DWORD bytesRead = 0;
+        if (!::ReadFile(hFile, text.data() + totalRead, static_cast<DWORD>(toRead - totalRead), &bytesRead, nullptr) ||
+            bytesRead == 0) {
+            break;
+        }
+        totalRead += bytesRead;
+    }
+    ::CloseHandle(hFile);
+    text.resize(totalRead);
+
+    // A tail that starts mid-line would keep a fragment. Drop it.
+    if (offset > 0) {
+        const size_t newline = text.find('\n');
+        if (newline == std::string::npos) {
+            return std::string();
+        }
+        text.erase(0, newline + 1);
+    }
+    return extract(text);
 }
 #else
 std::string readFile(const std::string &path)

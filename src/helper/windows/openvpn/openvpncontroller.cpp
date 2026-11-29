@@ -81,6 +81,24 @@ bool isManagementListener(const MIB_TCPROW2 *entry, DWORD loopbackAddr)
            (entry->dwRemotePort & 0xffffu) == 0;
 }
 
+bool resolveAndVerifyTapctl(std::wstring &outPath, const char *caller)
+{
+    const std::wstring exePath = Utils::getExePath();
+    if (exePath.empty()) {
+        spdlog::error("{}: failed to resolve helper exe path", caller);
+        return false;
+    }
+    outPath = exePath + L"\\tapctl.exe";
+#if defined(USE_SIGNATURE_CHECK)
+    ExecutableSignature sigCheck;
+    if (!sigCheck.verify(outPath)) {
+        spdlog::error("{}: tapctl.exe signature incorrect: {}", caller, sigCheck.lastError());
+        return false;
+    }
+#endif
+    return true;
+}
+
 } // namespace
 
 OpenVPNController::OpenVPNController()
@@ -97,6 +115,11 @@ bool OpenVPNController::createAdapter(bool useDCODriver)
 {
     openVpnProcess_.closeHandle();
 
+    std::wstring tapctlExe;
+    if (!resolveAndVerifyTapctl(tapctlExe, "OpenVPNController::createAdapter")) {
+        return false;
+    }
+
     // Adapter state does not survive helper restarts, so don't trust adapterCreated_ here: always
     // delete any leftover adapter by name, or the create below can collide with it and OpenVPN may
     // bind an adapter from the wrong driver via dev-node.
@@ -106,7 +129,7 @@ bool OpenVPNController::createAdapter(bool useDCODriver)
     adapterCreated_ = true;
 
     std::wstringstream stream;
-    stream << L"\"" << Utils::getExePath() << L"\\tapctl.exe\"" << L" create --name " << kOpenVPNAdapterIdentifier
+    stream << L"\"" << tapctlExe << L"\"" << L" create --name " << kOpenVPNAdapterIdentifier
            << L" --hwid " << (useDCODriver ? L"ovpn-dco" : L"root\\tap0901");
 
     spdlog::info(L"createAdapter cmd = {}", stream.str());
@@ -164,8 +187,13 @@ bool OpenVPNController::terminateProcess()
 
 void OpenVPNController::deleteAdapter(bool bestEffort)
 {
+    std::wstring tapctlExe;
+    if (!resolveAndVerifyTapctl(tapctlExe, "OpenVPNController::deleteAdapter")) {
+        return;
+    }
+
     std::wstringstream stream;
-    stream << L"\"" << Utils::getExePath() << L"\\tapctl.exe\"" << L" delete " << kOpenVPNAdapterIdentifier;
+    stream << L"\"" << tapctlExe << L"\"" << L" delete " << kOpenVPNAdapterIdentifier;
 
     spdlog::info(L"deleteAdapter cmd = {}", stream.str());
     auto result = ExecuteCmd::instance().executeBlockingCmd(stream.str());

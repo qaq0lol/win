@@ -54,7 +54,7 @@ qt_add_resources(rc ../../installer-gui-common/installer_win.qrc)
 qt_add_executable(installer WIN32 ${SOURCES} ${rc})
 add_subdirectory(../../installer-gui-common ${CMAKE_CURRENT_BINARY_DIR}/common)
 
-set_source_files_properties(installer.rc OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/windscribe.7z)
+set_source_files_properties(installer.rc OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/resources/${WS_PRODUCT_NAME_LOWER}.7z")
 add_dependencies(installer prep-installer-windows)
 set_property(TARGET installer PROPERTY COMPILE_WARNING_AS_ERROR ON)
 set_property(TARGET installer PROPERTY VS_DPI_AWARE "PerMonitor")
@@ -76,7 +76,6 @@ target_compile_definitions(installer
                            WS_DISABLE_STRICT_HANDLE_CHECK_POLICY
 )
 
-target_link_directories(installer PRIVATE)
 
 target_link_libraries(installer
     PRIVATE
@@ -97,6 +96,7 @@ target_link_libraries(installer
 
 target_include_directories(installer
     PRIVATE
+    ${CMAKE_BINARY_DIR}/generated
     ../../../../client/client-common
     ../../../../client/client-common/types
     ../../../../client/client-common/utils

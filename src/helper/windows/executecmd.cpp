@@ -24,6 +24,11 @@ ExecuteCmdResult ExecuteCmd::executeBlockingCmd(const std::wstring &cmd, HANDLE 
         return res;
     }
 
+    if (!::SetHandleInformation(pipeRead.getHandle(), HANDLE_FLAG_INHERIT, 0)) {
+        spdlog::error("executeBlockingCmd SetHandleInformation failed: {}", ::GetLastError());
+        return res;
+    }
+
     STARTUPINFO si;
     PROCESS_INFORMATION pi;
     ZeroMemory( &si, sizeof(si) );
@@ -47,21 +52,30 @@ ExecuteCmdResult ExecuteCmd::executeBlockingCmd(const std::wstring &cmd, HANDLE 
                                 : CreateProcess(NULL, exec.get(), NULL, NULL, TRUE,
                                                 CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi);
 
+    // Close parent's write end immediately so readAllFromPipe reaches EOF once the child exits.
+    pipeWrite.closeHandle();
+
     if (run_result) {
-        if (WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_FAILED) {
+        res.output = toWString(Utils::readAllFromPipe(pipeRead.getHandle()));
+
+        constexpr DWORD kProcessWaitTimeoutMs = 30000;
+        const DWORD waitResult = ::WaitForSingleObject(pi.hProcess, kProcessWaitTimeoutMs);
+        if (waitResult == WAIT_TIMEOUT) {
+            spdlog::error("executeBlockingCmd WaitForSingleObject timed out after {} ms; terminating process", kProcessWaitTimeoutMs);
+            ::TerminateProcess(pi.hProcess, 1);
+            ::WaitForSingleObject(pi.hProcess, 5000);
+        } else if (waitResult == WAIT_FAILED) {
             spdlog::error("executeBlockingCmd WaitForSingleObject failed: {}", ::GetLastError());
         }
+
         if (!GetExitCodeProcess(pi.hProcess, &res.exitCode)) {
             spdlog::error("executeBlockingCmd GetExitCodeProcess failed: {}", ::GetLastError());
         }
 
-        pipeWrite.closeHandle();
-        res.output = toWString(Utils::readAllFromPipe(pipeRead.getHandle()));
-
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
 
-        res.success = true;
+        res.success = (waitResult == WAIT_OBJECT_0);
     }
     else {
         spdlog::error("executeBlockingCmd CreateProcess failed: {}", ::GetLastError());

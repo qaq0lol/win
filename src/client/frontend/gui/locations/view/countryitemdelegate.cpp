@@ -21,6 +21,7 @@ class CountryItemDelegateCache : public gui_locations::IItemCacheData, public gu
 {
 public:
     static constexpr int kCaptionId = 0;
+    bool isCaptionElided = false;
 };
 
 }
@@ -47,8 +48,9 @@ void CountryItemDelegate::paint(QPainter *painter, const ItemStyleOption &option
 
     // flag
     QSharedPointer<IndependentPixmap> flag = ImageResourcesSvg::instance().getCircleFlag(index.data(kCountryCode).toString());
-    QRect flagRect = QRect(left_offs + 16*G_SCALE, top_offs + (option.rect.height() - flag->height()) / 2, flag->width(), flag->height());
+    QRect flagRect(left_offs + 16*G_SCALE, top_offs + (option.rect.height() - 24*G_SCALE) / 2, 24*G_SCALE, 24*G_SCALE);
     if (flag) {
+        flagRect = QRect(left_offs + 16*G_SCALE, top_offs + (option.rect.height() - flag->height()) / 2, flag->width(), flag->height());
         flag->draw(flagRect, painter);
     }
 
@@ -98,7 +100,9 @@ void CountryItemDelegate::paint(QPainter *painter, const ItemStyleOption &option
     // pro star
     if (index.data(kIsShowAsPremium).toBool()) {
         QSharedPointer<IndependentPixmap> proRegionStar = ImageResourcesSvg::instance().getIndependentPixmap("locations/PRO_REGION_STAR_LIGHT");
-        proRegionStar->draw(left_offs + 8 * G_SCALE, top_offs + (option.rect.height() - 16*G_SCALE) / 2 - 9*G_SCALE, painter);
+        if (proRegionStar) {
+            proRegionStar->draw(left_offs + 8 * G_SCALE, top_offs + (option.rect.height() - 16*G_SCALE) / 2 - 9*G_SCALE, painter);
+        }
     }
 
     // text
@@ -116,25 +120,23 @@ void CountryItemDelegate::paint(QPainter *painter, const ItemStyleOption &option
         if (index.data(kIs10Gbps).toBool()) {
             painter->setOpacity(textOpacity);
             QSharedPointer<IndependentPixmap> p = ImageResourcesSvg::instance().getIndependentPixmap("locations/10_GBPS_ICON_BEST_LOCATION");
-            QRect tenGbpsRect = QRect(xOffset - 32*G_SCALE - p->width(), (option.rect.height() - p->height()) / 2, p->width(), p->height());
-            p->draw(left_offs + tenGbpsRect.x(), top_offs + tenGbpsRect.y(), painter);
+            if (p) {
+                p->draw(xOffset - 32*G_SCALE - p->width(), top_offs + (option.rect.height() - p->height()) / 2, painter);
+            }
         }
     }
 
     if (lid.isBestLocation()) {
         painter->setOpacity(textOpacity);
         QSharedPointer<IndependentPixmap> arrowPixmap = ImageResourcesSvg::instance().getIndependentPixmap("locations/ARROW_RIGHT");
-        arrowPixmap->draw(xOffset - arrowPixmap->width(), top_offs + (option.rect.height() - arrowPixmap->height()) / 2, painter);
+        if (arrowPixmap) {
+            arrowPixmap->draw(xOffset - arrowPixmap->width(), top_offs + (option.rect.height() - arrowPixmap->height()) / 2, painter);
+        }
     } else { // plus/cross
         painter->setOpacity(textOpacity);
-        QSharedPointer<IndependentPixmap> togglePixmap;
-        if (!isCollapsed) {
-            togglePixmap = ImageResourcesSvg::instance().getIndependentPixmap("locations/COLLAPSE_ICON");
-            togglePixmap->draw(xOffset - togglePixmap->width(),
-                               top_offs + (option.rect.height() - togglePixmap->height()) / 2,
-                               painter);
-        } else {
-            togglePixmap = ImageResourcesSvg::instance().getIndependentPixmap("locations/EXPAND_ICON");
+        QSharedPointer<IndependentPixmap> togglePixmap = ImageResourcesSvg::instance().getIndependentPixmap(
+            !isCollapsed ? "locations/COLLAPSE_ICON" : "locations/EXPAND_ICON");
+        if (togglePixmap) {
             togglePixmap->draw(xOffset - togglePixmap->width(),
                                top_offs + (option.rect.height() - togglePixmap->height()) / 2,
                                painter);
@@ -147,31 +149,36 @@ void CountryItemDelegate::paint(QPainter *painter, const ItemStyleOption &option
 IItemCacheData *CountryItemDelegate::createCacheData(const QModelIndex &index) const
 {
     CountryItemDelegateCache *cache = new CountryItemDelegateCache();
-    int maxWidth = kCountryItemMaxWidth*G_SCALE;
-    bool isShow10Gbps = index.data(kIs10Gbps).toBool();
+    QFont font = FontManager::instance().getFont(15, QFont::Normal);
+    int maxWidth = kCountryItemMaxWidth * G_SCALE;
+    LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
+    bool isShow10Gbps = lid.isBestLocation() && index.data(kIs10Gbps).toBool();
     if (isShow10Gbps) {
-        maxWidth -= 48*G_SCALE;
+        maxWidth -= 48 * G_SCALE;
     }
 
-    QString countryCaption = CommonGraphics::maybeTruncatedText(index.data().toString(),
-                                                                FontManager::instance().getFont(16, QFont::Medium),
-                                                                static_cast<int>(maxWidth));
-    cache->add(CountryItemDelegateCache::kCaptionId, countryCaption, FontManager::instance().getFont(15, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
+    QString originalCaption = index.data().toString();
+    QString countryCaption = CommonGraphics::maybeTruncatedText(originalCaption, font, maxWidth);
+    cache->isCaptionElided = (originalCaption != countryCaption);
+    cache->add(CountryItemDelegateCache::kCaptionId, countryCaption, font, DpiScaleManager::instance().curDevicePixelRatio());
     return cache;
 }
 
 void CountryItemDelegate::updateCacheData(const QModelIndex &index, IItemCacheData *cacheData) const
 {
     CountryItemDelegateCache *cache = static_cast<CountryItemDelegateCache *>(cacheData);
-    int maxWidth = kCountryItemMaxWidth*G_SCALE;
-    bool isShow10Gbps = index.data(kIs10Gbps).toBool();
+    QFont font = FontManager::instance().getFont(15, QFont::Normal);
+    int maxWidth = kCountryItemMaxWidth * G_SCALE;
+    LocationID lid = qvariant_cast<LocationID>(index.data(kLocationId));
+    bool isShow10Gbps = lid.isBestLocation() && index.data(kIs10Gbps).toBool();
     if (isShow10Gbps) {
-        maxWidth -= 48*G_SCALE;
+        maxWidth -= 48 * G_SCALE;
     }
-    QString countryCaption = CommonGraphics::maybeTruncatedText(index.data().toString(),
-                                                                FontManager::instance().getFont(16, QFont::Medium),
-                                                                static_cast<int>(maxWidth));
-    cache->updateIfTextChanged(CountryItemDelegateCache::kCaptionId, countryCaption, FontManager::instance().getFont(15, QFont::Normal), DpiScaleManager::instance().curDevicePixelRatio());
+
+    QString originalCaption = index.data().toString();
+    QString countryCaption = CommonGraphics::maybeTruncatedText(originalCaption, font, maxWidth);
+    cache->isCaptionElided = (originalCaption != countryCaption);
+    cache->updateIfTextChanged(CountryItemDelegateCache::kCaptionId, countryCaption, font, DpiScaleManager::instance().curDevicePixelRatio());
 }
 
 bool CountryItemDelegate::isForbiddenCursor(const QModelIndex &index) const
@@ -188,21 +195,19 @@ bool CountryItemDelegate::isForbiddenCursor(const QModelIndex &index) const
 
 int CountryItemDelegate::isInClickableArea(const ItemStyleOption &option, const QModelIndex &index, const QPoint &point) const
 {
+    Q_UNUSED(option);
+    Q_UNUSED(index);
+    Q_UNUSED(point);
     return (int)ClickableRect::kNone;
 }
 
 int CountryItemDelegate::isInTooltipArea(const ItemStyleOption &option, const QModelIndex &index, const QPoint &point, const IItemCacheData *cacheData) const
 {
+    Q_UNUSED(index);
     // Check if country caption is elided and mouse is over it
-    if (captionRect(option.rect, cacheData).contains(point)) {
-        QString originalCaption = index.data().toString();
-        int maxWidth = kCountryItemMaxWidth*G_SCALE;
-
-        QString truncatedCaption = CommonGraphics::maybeTruncatedText(originalCaption,
-                                                                     FontManager::instance().getFont(16, QFont::Medium),
-                                                                     static_cast<int>(maxWidth));
-        if (originalCaption != truncatedCaption)
-            return (int)TooltipRect::kCountryCaption;
+    const CountryItemDelegateCache *cache = static_cast<const CountryItemDelegateCache *>(cacheData);
+    if (cache && cache->isCaptionElided && captionRect(option.rect, cacheData).contains(point)) {
+        return (int)TooltipRect::kCountryCaption;
     }
 
     return (int)TooltipRect::kNone;

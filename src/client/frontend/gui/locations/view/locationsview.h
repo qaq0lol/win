@@ -22,6 +22,7 @@ public:
     void setModel(QAbstractItemModel *model);
     void setShowLocationLoad(bool isShowLocationLoad);
     void setShowCountryFlagForCity(bool isShowCountryFlagForCity);
+    void setIsDisconnected(bool isDisconnected);
     void updateScaling();
     bool isEmptyList() const { return widget_->isEmptyList(); }
 
@@ -55,6 +56,7 @@ private:
     CountryItemDelegate *countryItemDelegate_;
     CityItemDelegate *cityItemDelegate_;
     CommonWidgets::ScrollBar *scrollBar_;
+    bool isDisconnected_;
 
     void ensureVisible(int top, int bottom);
     bool isCursorInList();
@@ -62,4 +64,3 @@ private:
 };
 
 } // namespace gui_locations
-

@@ -92,17 +92,22 @@ int MutableLocationInfo::nodesCount() const
 QString MutableLocationInfo::getIpForNode(int indNode, int indIp) const
 {
     WS_ASSERT(indNode >= 0 && indNode < nodes_.count());
-    WS_ASSERT(indIp >= 0 && indIp <= 3);
+    WS_ASSERT(indIp >= 0 && indIp < 3);
     return nodes_[indNode]->getIp(indIp);
 }
 
 // goto next node or to first (if current selected last or incorrect)
 void MutableLocationInfo::selectNextNode()
 {
-    selectedNode_ ++;
+    if (nodes_.isEmpty())
+    {
+        selectedNode_ = -1;
+        return;
+    }
+
+    selectedNode_++;
     if (selectedNode_ >= nodes_.count())
     {
-        WS_ASSERT(nodes_.count() > 0);
         selectedNode_ = 0;
     }
 }
@@ -271,4 +276,3 @@ QString MutableLocationInfo::getLogForNode(int ind) const
 }*/
 
 } //namespace locationsmodel
-

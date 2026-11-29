@@ -14,7 +14,7 @@ ConfigFooterInfo::IconButton::IconButton() : opacity(OPACITY_SEVENTY), is_hover(
 
 
 ConfigFooterInfo::ConfigFooterInfo(QWidget *parent) : QAbstractButton(parent)
-  , pressed_(false)
+  , pressedButtonIndex_(-1)
   , fullText_()
   , displayText_()
   , isDisplayTextRectHover_(false)
@@ -99,19 +99,39 @@ void ConfigFooterInfo::paintEvent(QPaintEvent * /*event*/)
 
     QSharedPointer<IndependentPixmap> pixmap_clear =
         ImageResourcesSvg::instance().getIndependentPixmap("CLOSE_ICON");
-    painter.setOpacity(initOpacity * iconButtons_[ICON_CLEAR].opacity);
-    pixmap_clear->draw(iconButtons_[ICON_CLEAR].rect, &painter);
+    if (pixmap_clear) {
+        painter.setOpacity(initOpacity * iconButtons_[ICON_CLEAR].opacity);
+        pixmap_clear->draw(iconButtons_[ICON_CLEAR].rect, &painter);
+    }
 
     QSharedPointer<IndependentPixmap> pixmap_choose =
         ImageResourcesSvg::instance().getIndependentPixmap("EDIT_ICON");
-    painter.setOpacity(initOpacity * iconButtons_[ICON_CHOOSE].opacity);
-    pixmap_choose->draw(iconButtons_[ICON_CHOOSE].rect, &painter);
+    if (pixmap_choose) {
+        painter.setOpacity(initOpacity * iconButtons_[ICON_CHOOSE].opacity);
+        pixmap_choose->draw(iconButtons_[ICON_CHOOSE].rect, &painter);
+    }
 }
 
-void ConfigFooterInfo::leaveEvent(QEvent * /*event*/)
+void ConfigFooterInfo::resizeEvent(QResizeEvent *event)
+{
+    QAbstractButton::resizeEvent(event);
+    updateDisplayText();
+    updateButtonRects();
+}
+
+void ConfigFooterInfo::leaveEvent(QEvent *event)
 {
     isDisplayTextRectHover_ = false;
     TooltipController::instance().hideTooltip(TOOLTIP_ID_CONFIG_FOOTER);
+    for (int i = 0; i < NUM_ICONS; ++i) {
+        if (iconButtons_[i].is_hover) {
+            iconButtons_[i].is_hover = false;
+            startAnAnimation<double>(iconButtons_[i].opacityAnimation, iconButtons_[i].opacity,
+                                     OPACITY_SEVENTY, ANIMATION_SPEED_FAST);
+        }
+    }
+    setCursor(Qt::ArrowCursor);
+    QAbstractButton::leaveEvent(event);
 }
 
 void ConfigFooterInfo::mouseMoveEvent(QMouseEvent *event)
@@ -154,30 +174,36 @@ void ConfigFooterInfo::mouseMoveEvent(QMouseEvent *event)
     }
 }
 
-void ConfigFooterInfo::mousePressEvent(QMouseEvent * /*event*/)
+void ConfigFooterInfo::mousePressEvent(QMouseEvent *event)
 {
-    pressed_ = true;
+    pressedButtonIndex_ = -1;
+    if (event->button() == Qt::LeftButton) {
+        for (int i = 0; i < NUM_ICONS; ++i) {
+            if (iconButtons_[i].rect.contains(event->pos())) {
+                pressedButtonIndex_ = i;
+                break;
+            }
+        }
+    }
 }
 
-void ConfigFooterInfo::mouseReleaseEvent(QMouseEvent * /*event*/)
+void ConfigFooterInfo::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (pressed_)
-    {
-        pressed_ = false;
-        IconButton *clickedIconButton{ nullptr };
-
-        if (iconButtons_[ICON_CLEAR].is_hover) {
-            clickedIconButton = &iconButtons_[ICON_CLEAR];
-            emit clearCustomConfigClicked();
-        } else if (iconButtons_[ICON_CHOOSE].is_hover) {
-            clickedIconButton = &iconButtons_[ICON_CHOOSE];
-            emit addCustomConfigClicked();
+    if (event->button() == Qt::LeftButton && pressedButtonIndex_ >= 0 && pressedButtonIndex_ < NUM_ICONS) {
+        const int pressedIdx = pressedButtonIndex_;
+        pressedButtonIndex_ = -1;
+        if (iconButtons_[pressedIdx].rect.contains(event->pos())) {
+            if (pressedIdx == ICON_CLEAR) {
+                emit clearCustomConfigClicked();
+            } else if (pressedIdx == ICON_CHOOSE) {
+                emit addCustomConfigClicked();
+            }
+            iconButtons_[pressedIdx].is_hover = false;
+            startAnAnimation<double>(iconButtons_[pressedIdx].opacityAnimation,
+                iconButtons_[pressedIdx].opacity, OPACITY_SEVENTY, ANIMATION_SPEED_FAST);
         }
-        if (clickedIconButton) {
-            clickedIconButton->is_hover = false;
-            startAnAnimation<double>(clickedIconButton->opacityAnimation,
-                clickedIconButton->opacity, OPACITY_SEVENTY, ANIMATION_SPEED_FAST);
-        }
+    } else {
+        pressedButtonIndex_ = -1;
     }
 }
 

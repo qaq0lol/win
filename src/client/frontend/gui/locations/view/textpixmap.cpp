@@ -1,4 +1,7 @@
 #include "textpixmap.h"
+
+#include <QtMath>
+
 #include "utils/ws_assert.h"
 
 namespace gui_locations {
@@ -8,15 +11,16 @@ TextPixmap::TextPixmap(const QString &text, const QFont &font, qreal devicePixel
     if (!text.isEmpty())
     {
         QFontMetrics fm(font);
-        QRect rcText = fm.boundingRect(text);
-        QPixmap pixmap(fm.horizontalAdvance(text)*devicePixelRatio, rcText.height()*devicePixelRatio);
+        const int textWidth = fm.horizontalAdvance(text);
+        const int textHeight = fm.height();
+        QPixmap pixmap(qCeil(textWidth * devicePixelRatio), qCeil(textHeight * devicePixelRatio));
         pixmap.setDevicePixelRatio(devicePixelRatio);
         pixmap.fill(Qt::transparent);
         {
             QPainter painter(&pixmap);
             painter.setPen(Qt::white);      // for current needs, we use only white color
             painter.setFont(font);
-            painter.drawText(QRect(0, 0, fm.horizontalAdvance(text), rcText.height()), Qt::AlignLeft, text);
+            painter.drawText(QRect(0, 0, textWidth, textHeight), Qt::AlignLeft | Qt::AlignVCenter, text);
         }
         pixmap_ = IndependentPixmap(pixmap);
     }

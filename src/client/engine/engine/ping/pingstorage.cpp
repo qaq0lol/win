@@ -70,9 +70,15 @@ void PingStorage::removeUnusedNodes(const QSet<QString> &ips)
 
 bool PingStorage::isAllNodesHaveCurIteration() const
 {
-    for (const auto &it : pingDataDB_.values())
-        if (it.iterationTime_ != curIterationTime_)
+    if (pingDataDB_.isEmpty() || curIterationTime_ == 0) {
+        return false;
+    }
+
+    for (auto it = pingDataDB_.cbegin(); it != pingDataDB_.cend(); ++it) {
+        if (it.value().iterationTime_ != curIterationTime_) {
             return false;
+        }
+    }
 
     return true;
 }

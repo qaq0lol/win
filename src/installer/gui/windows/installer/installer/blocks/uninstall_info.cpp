@@ -5,7 +5,7 @@
 #include <spdlog/spdlog.h>
 
 #include "../settings.h"
-#include "../../../utils/applicationInfo.h"
+#include "../../../utils/applicationinfo.h"
 #include "../../../utils/path.h"
 
 using namespace std;
@@ -55,7 +55,13 @@ void UninstallInfo::registerUninstallInfo()
     error_code ec;
     uintmax_t totalFileSize = 0;
     for (auto const& dirEntry : filesystem::recursive_directory_iterator(installPath, ec)) {
-        totalFileSize += dirEntry.file_size();
+        error_code entryEc;
+        if (dirEntry.is_regular_file(entryEc) && !entryEc) {
+            const uintmax_t size = dirEntry.file_size(entryEc);
+            if (!entryEc) {
+                totalFileSize += size;
+            }
+        }
     }
 
     if (ec) {

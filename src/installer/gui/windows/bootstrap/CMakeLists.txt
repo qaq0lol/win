@@ -29,7 +29,7 @@ if(NOT DEFINED WINDSCRIBE_INSTALLER_NAME OR WINDSCRIBE_INSTALLER_NAME STREQUAL "
 endif()
 add_definitions(-DWINDSCRIBE_INSTALLER_NAME=L\"${WINDSCRIBE_INSTALLER_NAME}\")
 
-set_source_files_properties(installer.rc OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/windscribeinstaller.7z)
+set_source_files_properties(installer.rc OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/resources/${WS_PRODUCT_NAME_LOWER}installer.7z")
 set_property(TARGET bootstrap PROPERTY COMPILE_WARNING_AS_ERROR ON)
 set_property(TARGET bootstrap PROPERTY VS_DPI_AWARE "PerMonitor")
 set_property(TARGET bootstrap PROPERTY COMPILE_FLAGS "/Gy /Oi")
@@ -48,6 +48,7 @@ target_link_libraries(bootstrap
 
 target_include_directories(bootstrap
     PRIVATE
+    ${CMAKE_BINARY_DIR}/generated
     ../../utils
     ../../../../client/client-common
     ../../../../client/client-common/types
