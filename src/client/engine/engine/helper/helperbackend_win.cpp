@@ -1,9 +1,7 @@
 #include "ws_branding.h"
 #include "helperbackend_win.h"
 #include <QCoreApplication>
-#include <QDir>
 #include <QMutexLocker>
-#include <vector>
 #include "../../../../helper/common/helper_commands.h"
 #include "utils/executable_signature/executable_signature.h"
 #include "utils/log/categories.h"
@@ -19,67 +17,53 @@ namespace {
 
 bool verifyHelperServerProcess(HANDLE hPipe)
 {
+#if defined(DEBUG_DONT_USE_SERVICE)
+    Q_UNUSED(hPipe);
+    return true;
+#else
     ULONG serverPid = 0;
     if (!::GetNamedPipeServerProcessId(hPipe, &serverPid) || serverPid == 0) {
         qCCritical(LOG_IPC) << "GetNamedPipeServerProcessId failed:" << ::GetLastError();
         return false;
     }
 
-    wsl::Win32Handle serverProcess(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, serverPid));
-    if (!serverProcess.isValid()) {
-        qCCritical(LOG_IPC) << "OpenProcess failed for helper server pid" << serverPid << ":" << ::GetLastError();
+    // Query the Service Control Manager directly instead of calling OpenProcess/OpenProcessToken
+    // on the LocalSystem service process, which fails with ERROR_ACCESS_DENIED (5) for standard
+    // (non-elevated) user processes.
+    SC_HANDLE hScm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (hScm == nullptr) {
+        qCCritical(LOG_IPC) << "OpenSCManagerW failed while verifying helper pipe:" << ::GetLastError();
         return false;
     }
 
-    wsl::Win32Handle serverToken;
-    if (!::OpenProcessToken(serverProcess.getHandle(), TOKEN_QUERY, serverToken.data())) {
-        qCCritical(LOG_IPC) << "OpenProcessToken failed for helper server pid" << serverPid << ":" << ::GetLastError();
+    SC_HANDLE hService = ::OpenServiceW(hScm, WS_APP_IDENTIFIER_W L"Service", SERVICE_QUERY_STATUS);
+    if (hService == nullptr) {
+        qCCritical(LOG_IPC) << "OpenServiceW failed while verifying helper pipe:" << ::GetLastError();
+        ::CloseServiceHandle(hScm);
         return false;
     }
 
-    DWORD tokenInfoLen = 0;
-    ::GetTokenInformation(serverToken.getHandle(), TokenUser, nullptr, 0, &tokenInfoLen);
-    if (tokenInfoLen == 0) {
-        qCCritical(LOG_IPC) << "GetTokenInformation(size) failed for helper server pid" << serverPid << ":" << ::GetLastError();
+    SERVICE_STATUS_PROCESS ssp = {};
+    DWORD bytesNeeded = 0;
+    const BOOL ok = ::QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO,
+                                           reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded);
+    const DWORD queryErr = ok ? ERROR_SUCCESS : ::GetLastError();
+    ::CloseServiceHandle(hService);
+    ::CloseServiceHandle(hScm);
+
+    if (!ok) {
+        qCCritical(LOG_IPC) << "QueryServiceStatusEx failed while verifying helper pipe:" << queryErr;
         return false;
     }
 
-    std::vector<BYTE> tokenInfoBuf(tokenInfoLen);
-    if (!::GetTokenInformation(serverToken.getHandle(), TokenUser, tokenInfoBuf.data(), tokenInfoLen, &tokenInfoLen)) {
-        qCCritical(LOG_IPC) << "GetTokenInformation failed for helper server pid" << serverPid << ":" << ::GetLastError();
+    if (ssp.dwCurrentState != SERVICE_RUNNING || ssp.dwProcessId == 0 || ssp.dwProcessId != serverPid) {
+        qCCritical(LOG_IPC) << "Helper pipe server pid mismatch: pipe pid=" << serverPid
+                            << "service pid=" << ssp.dwProcessId << "state=" << ssp.dwCurrentState;
         return false;
     }
-
-    BYTE localSystemSid[SECURITY_MAX_SID_SIZE] = {};
-    DWORD localSystemSidSize = sizeof(localSystemSid);
-    if (!::CreateWellKnownSid(WinLocalSystemSid, nullptr, localSystemSid, &localSystemSidSize)) {
-        qCCritical(LOG_IPC) << "CreateWellKnownSid(WinLocalSystemSid) failed:" << ::GetLastError();
-        return false;
-    }
-
-    const auto *tokenUser = reinterpret_cast<const TOKEN_USER *>(tokenInfoBuf.data());
-    if (!::EqualSid(tokenUser->User.Sid, localSystemSid)) {
-        qCCritical(LOG_IPC) << "Helper pipe server pid" << serverPid << "is not running as LocalSystem (S-1-5-18)";
-        return false;
-    }
-
-#if !defined(WINDSCRIBE_DEV_MODE)
-    wchar_t imagePath[MAX_PATH] = {};
-    DWORD imagePathLen = MAX_PATH;
-    if (!::QueryFullProcessImageNameW(serverProcess.getHandle(), 0, imagePath, &imagePathLen) || imagePathLen == 0) {
-        qCCritical(LOG_IPC) << "QueryFullProcessImageNameW failed for helper server pid" << serverPid << ":" << ::GetLastError();
-        return false;
-    }
-
-    const std::wstring expectedPath = QDir::toNativeSeparators(
-        QCoreApplication::applicationDirPath() + "/" WS_APP_IDENTIFIER "Service.exe").toStdWString();
-    if (_wcsicmp(imagePath, expectedPath.c_str()) != 0) {
-        qCCritical(LOG_IPC) << "Helper pipe server image path mismatch:" << QString::fromWCharArray(imagePath);
-        return false;
-    }
-#endif
 
     return true;
+#endif
 }
 
 } // namespace
